@@ -5,7 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { colours, expectClockClear, expectShown, open, readCsv, readData, readResult, SCREENSHOTS, seek, seekReadouts, SHOOT, utcPlus, watchErrors } from './helpers';
+import { brightPixels, colours, expectClockClear, expectShown, open, readCsv, readData, readResult, SCREENSHOTS, seek, seekReadouts, SHOOT, utcPlus, watchErrors } from './helpers';
 
 interface StoryFile {
   sources: { routes: string; summary: string };
@@ -121,6 +121,29 @@ test('a strategy switched off is neither drawn nor charted', async ({ page }) =>
   await expect(page.locator(`.readouts li[data-strategy="${s}"]`)).toHaveAttribute('data-on', 'false');
   await expect(page.locator(`.delay-row[data-strategy="${s}"]`)).toBeHidden();
   await expect(page.locator(`.delay-row[data-strategy="${STRATEGIES[0] ?? ''}"]`)).toBeVisible();
+});
+
+test('the Satellites switch hides the satellite dots and laser links and leaves the routes', async ({ page }) => {
+  await open(page, 'route');
+  await page.locator('.stage').scrollIntoViewIfNeeded();
+  await seekReadouts(page, 0);
+  const globe = page.locator('.stage-globe');
+  const sw = page.locator('.layer-toggles .toggle[data-value="satellites"]');
+  await expect(globe).toHaveAttribute('data-satellites-shown', 'true');
+  // Measured on the small export at 1440x900: about 12,700 pixels at least as bright as 90
+  // with the satellites, about 4,500 without (the routes, the two places, the globe's edge).
+  const LEVEL = 90;
+  const withSatellites = await brightPixels(page, '.stage-globe', LEVEL);
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-pressed', 'false');
+  await expect(globe).toHaveAttribute('data-satellites-shown', 'false');
+  await expect.poll(() => brightPixels(page, '.stage-globe', LEVEL)).toBeLessThan(withSatellites * 0.6);
+  expect(await brightPixels(page, '.stage-globe', LEVEL), 'the routes are still drawn').toBeGreaterThan(1000);
+  // The readouts do not depend on it.
+  await expect(page.locator(`.readouts li[data-strategy="${STRATEGIES[0] ?? ''}"]`)).toHaveAttribute('data-state', 'route');
+  await sw.click();
+  await expect(globe).toHaveAttribute('data-satellites-shown', 'true');
+  await expect.poll(() => brightPixels(page, '.stage-globe', LEVEL)).toBeGreaterThan(withSatellites * 0.9);
 });
 
 test('the clock bar lies over no globe, wide and on a phone', async ({ page }) => {

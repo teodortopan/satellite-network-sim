@@ -334,6 +334,43 @@ test('the headline’s exact delay follows the clock even when its rounded text 
   }
 });
 
+for (const [width, height] of [
+  [1024, 768],
+  [390, 844],
+] as const) {
+  test(`nothing changes height while the clock moves, at ${width} wide`, async ({ page }) => {
+    // The fault: the headline and each rule's readout are one line long at one second and two
+    // or three at the next (a route, then no connection), and every change moved the whole
+    // page under them, many times a second while it played.
+    await page.setViewportSize({ width, height });
+    await open(page, 'explore');
+    await pause(page);
+    const heights = (): Promise<Record<string, number>> =>
+      page.evaluate(() => {
+        const h = (selector: string): number => Math.round(document.querySelector(selector)?.getBoundingClientRect().height ?? -1);
+        return {
+          page: document.documentElement.scrollHeight,
+          headline: h('.headline'),
+          readouts: h('.readouts'),
+          stage: h('.stage'),
+        };
+      });
+    const seen = new Map<string, Set<number>>();
+    const states = new Set<string>();
+    for (let t = 0; t <= DURATION; t += 5) {
+      await seekReadouts(page, t);
+      await expect(page.locator('.headline')).toHaveAttribute('data-state', /route|drop/);
+      states.add((await page.locator('.headline').getAttribute('data-state')) ?? '');
+      for (const [name, value] of Object.entries(await heights())) {
+        if (!seen.has(name)) seen.set(name, new Set());
+        seen.get(name)?.add(value);
+      }
+    }
+    expect([...states].sort(), 'the run shows both a route and a moment without a connection').toEqual(['drop', 'route']);
+    for (const [name, values] of seen) expect([...values], `heights of ${name}`).toHaveLength(1);
+  });
+}
+
 test('the page keeps animating while the engine works', async ({ page }) => {
   await open(page, 'explore');
   await page.locator('.trip-example').first().click();

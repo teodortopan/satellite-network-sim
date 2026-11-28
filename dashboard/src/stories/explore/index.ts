@@ -14,6 +14,7 @@ import { directionsFromCsv, EngineOutputError, type Lookups } from '../../engine
 import { utcSeconds, type EngineResult } from '../../engine/run';
 import { dot } from '../../theme';
 import { frameLoop, segmented } from '../../ui/controls';
+import { SteadyHeights } from '../../ui/steady';
 import { fillFold, introMarkup, legendList } from '../../ui/intro';
 import { chosenFrom, placeIndex, PlaceBox, type Chosen, type PlaceIndex } from '../../ui/place-search';
 import { parseRouteStory, type Direction } from '../route/data';
@@ -230,10 +231,19 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     section.dataset.from = from.name;
     section.dataset.to = to.name;
     lastHeadline = '';
+    // Every text the headline will show in this run, so that its height never changes and
+    // the page under it stands still while the clock plays (ui/steady.ts).
+    const direction = s.directions[dirIndex] as Direction;
+    const texts = new Set<string>();
+    for (let step = 0; step <= s.run.settings.duration_s; step += s.run.settings.step_s) {
+      texts.add(headlineAt(direction, { from: from.name, to: to.name }, step).text);
+    }
+    steady.hold(headline, texts);
     markChosen();
   }
 
   let lastHeadline = '';
+  const steady = new SteadyHeights();
   const stopHeadline = frameLoop(() => {
     const run = view.run;
     const clock = view.clock;
@@ -479,6 +489,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
 
   return () => {
     stopHeadline();
+    steady.dispose();
     stopPick();
     client?.dispose();
     view.dispose();

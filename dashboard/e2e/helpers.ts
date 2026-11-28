@@ -138,6 +138,35 @@ export async function colours(page: Page, selectors: readonly string[]): Promise
   );
 }
 
+/** How many pixels of a page area are at least as bright as `level` (0 to 255), from one
+ * screenshot of the window: a count of what is drawn brightly there (satellite dots, routes,
+ * marks), which the faint land outlines and laser links stay under. */
+export async function brightPixels(page: Page, selector: string, level: number): Promise<number> {
+  const box = await page.locator(selector).first().boundingBox();
+  const png = (await page.screenshot()).toString('base64');
+  return page.evaluate(
+    async ({ data, area, min }) => {
+      if (area === null) return 0;
+      const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+      ctx.drawImage(bitmap, 0, 0);
+      const scale = bitmap.width / document.documentElement.clientWidth;
+      const x = Math.max(0, Math.floor(area.x * scale));
+      const y = Math.max(0, Math.floor(area.y * scale));
+      const w = Math.min(bitmap.width - x, Math.ceil(area.width * scale));
+      const h = Math.min(bitmap.height - y, Math.ceil(area.height * scale));
+      if (w <= 0 || h <= 0) return 0;
+      const pixels = ctx.getImageData(x, y, w, h).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) if ((pixels[i] ?? 0) >= min) count++;
+      return count;
+    },
+    { data: png, area: box, min: level },
+  );
+}
+
 /** The page has no colour with a hue: in a screenshot (of the whole page, or of the window)
  * every pixel's red, green and blue differ by at most `tolerance` (the page is drawn in black,
  * white and greys only). */
