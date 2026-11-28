@@ -19,6 +19,7 @@ import { dot, droppedColor, DOTTED, line, MARKS, STRATEGY_STYLES, strategyStyle,
 import { frameLoop, toggle } from '../../ui/controls';
 import { legendList } from '../../ui/intro';
 import { setSwatch } from '../../ui/marks';
+import { SteadyHeights } from '../../ui/steady';
 import { DelayCharts } from './chart';
 import type { Direction, DropElement, StrategyRun } from './data';
 import { stateAt, type RouteState } from './state';
@@ -129,6 +130,7 @@ export class RouteView {
   /** The bar of controls; put the page's own controls (a pair menu, a direction) in here. */
   readonly controls: HTMLElement;
   private readonly toggles: HTMLElement;
+  private readonly steady = new SteadyHeights();
   private readonly readoutList: HTMLElement;
   private readonly stage: Stage;
   private readonly field: SatelliteField;
@@ -162,6 +164,10 @@ export class RouteView {
         <div class="control-group">
           <span class="control-label">Rules for choosing a route</span>
           <div class="toggles" role="group" aria-label="Rules for choosing a route"></div>
+        </div>
+        <div class="control-group">
+          <span class="control-label">On the globe</span>
+          <div class="layer-toggles" role="group" aria-label="On the globe"></div>
         </div>
       </div>
       <div class="stage">
@@ -203,8 +209,21 @@ export class RouteView {
     this.stage = new Stage(el('.stage-globe'));
     this.field = new SatelliteField(data, links.pairs, linkCapacity);
     this.placer = new PathPlacer(this.field, siteScenePositions(data));
-    this.stage.add(this.field.segments(THEME.links, LINK_OPACITY));
-    this.stage.add(this.field.points(this.field.shellColors, new Float32Array(this.field.count).fill(SAT_SIZE), this.stage.dotMaterial()));
+    // The satellites and their laser links, which one switch hides: thousands of dots make a
+    // place hard to find and to click. The routes, the two places and what broke stay.
+    const linkLines = this.field.segments(THEME.links, LINK_OPACITY);
+    const satDots = this.field.points(this.field.shellColors, new Float32Array(this.field.count).fill(SAT_SIZE), this.stage.dotMaterial());
+    this.stage.add(linkLines);
+    this.stage.add(satDots);
+    const globe = el('.stage-globe');
+    globe.dataset.satellitesShown = 'true';
+    el('.layer-toggles').append(
+      toggle({ value: 'satellites', text: 'Satellites' }, true, dot({ color: MARKS.satellite.color, shape: 'disc' }), (on) => {
+        linkLines.visible = on;
+        satDots.visible = on;
+        globe.dataset.satellitesShown = String(on);
+      }),
+    );
     // Widest first, so routes the rules share show as nested stripes of every style.
     for (const s of Object.keys(STRATEGY_STYLES).sort((a, b) => strategyStyle(b).globeWidth - strategyStyle(a).globeWidth)) this.lineOf(s);
 
@@ -259,6 +278,16 @@ export class RouteView {
     this.shownSet = new Set(strategies);
     this.buildToggles(strategies);
     this.buildReadouts(strategies);
+    // Every text a readout will show in this run, so that its height never changes (ui/steady.ts).
+    this.steady.clear();
+    for (const s of strategies) {
+      const lane = run.direction.strategies[s] as StrategyRun;
+      const texts = new Set<string>();
+      for (let step = 0; step < lane.delay_ms.length; step++) {
+        texts.add(stateText(stateAt(lane, step), (e) => this.elementName({ run }, e)));
+      }
+      this.steady.hold((this.readouts.get(s) as HTMLElement).querySelector('.readout-state') as HTMLElement, texts);
+    }
 
     const clock = new Clock({ duration_s: run.settings.duration_s, speed: START_SPEED });
     const clockView = new ClockView(clock, { marks: [], spans: [], holdLabel: '' });
@@ -362,6 +391,7 @@ export class RouteView {
 
   dispose(): void {
     this.stop();
+    this.steady.dispose();
     this.current?.charts.dispose();
     this.current?.clockView.dispose();
     this.current = null;
@@ -489,7 +519,7 @@ export class RouteView {
     return out.filter((q): q is number[] => q !== null);
   }
 
-  private elementName(c: Shown, e: DropElement | null): string {
+  private elementName(c: { run: RouteRun }, e: DropElement | null): string {
     if (e === null) return '';
     const sat = (i: number): string => this.data.satellites.name[i] ?? `satellite ${i}`;
     switch (e.kind) {

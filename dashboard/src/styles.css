@@ -1393,6 +1393,18 @@ a {
   overflow-y: auto;
 }
 
+/* The same in the saved route story: each readout keeps room for its longest text (ui/steady.ts),
+   which would otherwise make the row taller than the globe and push Play off the first screen. */
+.route .stage {
+  grid-template-rows: auto;
+  align-items: start;
+}
+
+.route .stage-side {
+  max-height: clamp(320px, 52vh, 720px);
+  overflow-y: auto;
+}
+
 .pick-hint {
   position: absolute;
   top: 10px;
@@ -1435,7 +1447,8 @@ a {
     flex: 1 1 100%;
   }
 
-  .explore .stage-side {
+  .explore .stage-side,
+  .route .stage-side {
     max-height: none;
   }
 
