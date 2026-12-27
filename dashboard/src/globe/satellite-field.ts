@@ -45,25 +45,22 @@ export class SatelliteField {
     });
   }
 
-  /** Move every satellite to window time `t_s`. */
-  update(t_s: number): void {
-    const { settings } = this.data.source.manifest;
-    positionsAt(
-      this.data.positions,
-      this.count,
-      settings.samples,
-      settings.sample_step_s,
-      t_s,
-      this.ecef,
-      this.drawable,
-    );
+  /** Move every satellite to window time `t_s`; false, moving nothing, while the positions
+   * at that time are not in memory (the clock's gate asks for them). */
+  update(t_s: number): boolean {
+    const chunk = this.data.positions.at(t_s);
+    if (chunk === null) return false;
+    const { sample_step_s } = this.data.source.manifest.settings;
+    const t = t_s - chunk.first_sample * sample_step_s;
+    positionsAt(chunk.data, this.count, chunk.samples, sample_step_s, t, this.ecef, this.drawable);
     ecefArrayToScene(this.ecef, this.position.array as Float32Array, this.count);
     this.position.needsUpdate = true;
-    const { s0 } = samplePair(t_s, settings.sample_step_s, settings.samples);
+    const s0 = chunk.first_sample + samplePair(t, sample_step_s, chunk.samples).s0;
     if (s0 !== this.lastSample) {
       this.lastSample = s0;
       this.updateIndices();
     }
+    return true;
   }
 
   isDrawable(sat: number): boolean {

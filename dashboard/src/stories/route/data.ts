@@ -1,4 +1,6 @@
-// story-route.json (dashboard/data-format.md), read and checked.
+// The saved route runs (dashboard/data-format.md), read and checked: story-try.json, one file
+// with both directions of the landing page's run; and story-route.json, which names one file
+// per direction (story-route-<n>.json), so a page loads only the direction it shows.
 
 import type { Check, JsonObject } from '../../data/check';
 import type { Site } from '../../data/common';
@@ -51,38 +53,46 @@ export interface Direction {
   strategies: Record<string, StrategyRun>;
 }
 
-export interface RouteStory {
+export interface RouteRunInfo {
   sources: { routes: string; drops: string; summary: string };
-  settings: { model: string; pattern: string; replan_s: number; start_utc: string; duration_s: number; step_s: number; strategies: string[] };
+  settings: { model: string; pattern: string; replan_s: number; planner: string; start_utc: string; duration_s: number; step_s: number; strategies: string[] };
   run_start_s: number;
+}
+
+export interface RouteStory extends RouteRunInfo {
   directions: Direction[];
+}
+
+/** A direction of story-route.json and the file with its data. */
+export interface DirectionEntry {
+  from: number;
+  to: number;
+  file: string;
+}
+
+export interface RouteIndex extends RouteRunInfo {
+  directions: DirectionEntry[];
 }
 
 const SUMMARY_COUNTS = ['ok_steps', 'steps', 'bad_changes', 'increases', 'breaks', 'recoveries', 'drop_events', 'changes'] as const;
 
-export function parseRouteStory(
-  value: unknown,
-  c: Check,
-  satellites: number,
-  sites: readonly Site[],
-  window_s: number,
-): RouteStory {
-  const root = c.object(value, '');
-  const get = (o: JsonObject, key: string, path: string): unknown => c.field(o, key, path);
-  const sat = (v: unknown, p: string): number => c.index(v, satellites, p, 'satellites');
-  const site = (v: unknown, p: string, kind: Site['kind']): number => {
-    const i = c.index(v, sites.length, p, 'sites');
-    const s = sites[i] as Site;
-    if (s.kind !== kind) c.fail(p, `is site ${i}, a ${s.kind}, not a ${kind}`);
-    return i;
-  };
-  const str = (o: JsonObject, key: string, path: string): string => c.string(get(o, key, path), `${path}.${key}`);
+function siteOf(c: Check, sites: readonly Site[], v: unknown, p: string, kind: Site['kind']): number {
+  const i = c.index(v, sites.length, p, 'sites');
+  const s = sites[i] as Site;
+  if (s.kind !== kind) c.fail(p, `is site ${i}, a ${s.kind}, not a ${kind}`);
+  return i;
+}
 
+/** Everything of a route file but its directions. */
+function parseInfo(root: JsonObject, c: Check, window_s: number): RouteRunInfo {
+  const get = (o: JsonObject, key: string, path: string): unknown => c.field(o, key, path);
+  const str = (o: JsonObject, key: string, path: string): string => c.string(get(o, key, path), `${path}.${key}`);
   const s = c.object(get(root, 'settings', ''), 'settings');
   const settings = {
     model: str(s, 'model', 'settings'),
     pattern: str(s, 'pattern', 'settings'),
     replan_s: c.number(get(s, 'replan_s', 'settings'), 'settings.replan_s'),
+    planner: str(s, 'planner', 'settings'),
     start_utc: str(s, 'start_utc', 'settings'),
     duration_s: c.integer(get(s, 'duration_s', 'settings'), 'settings.duration_s'),
     step_s: c.integer(get(s, 'step_s', 'settings'), 'settings.step_s'),
@@ -95,7 +105,28 @@ export function parseRouteStory(
   if (settings.duration_s <= 0 || run_start_s < 0 || run_start_s + settings.duration_s > window_s) {
     c.fail('settings.duration_s', `runs from ${run_start_s} s for ${settings.duration_s} s, outside the position window`);
   }
-  const steps = settings.duration_s + 1;
+  const so = c.object(get(root, 'sources', ''), 'sources');
+  return {
+    sources: { routes: str(so, 'routes', 'sources'), drops: str(so, 'drops', 'sources'), summary: str(so, 'summary', 'sources') },
+    settings,
+    run_start_s,
+  };
+}
+
+/** One direction at `path` of a file: every strategy named, `steps` steps each. */
+function parseDirection(
+  value: unknown,
+  path: string,
+  c: Check,
+  names: readonly string[],
+  steps: number,
+  satellites: number,
+  sites: readonly Site[],
+): Direction {
+  const get = (o: JsonObject, key: string, p: string): unknown => c.field(o, key, p);
+  const at = (key: string): string => (path === '' ? key : `${path}.${key}`);
+  const sat = (v: unknown, p: string): number => c.index(v, satellites, p, 'satellites');
+  const site = (v: unknown, p: string, kind: Site['kind']): number => siteOf(c, sites, v, p, kind);
 
   const element = (v: unknown, p: string): DropElement => {
     const a = c.array(v, p);
@@ -170,20 +201,42 @@ export function parseRouteStory(
     };
   };
 
-  const directions = c.list(get(root, 'directions', ''), 'directions', (v, p) => {
+  const o = c.object(value, path);
+  const so = c.object(get(o, 'strategies', path), at('strategies'));
+  const strategies: Record<string, StrategyRun> = {};
+  for (const name of names) strategies[name] = run(get(so, name, at('strategies')), `${at('strategies')}.${name}`);
+  return { from: site(get(o, 'from', path), at('from'), 'city'), to: site(get(o, 'to', path), at('to'), 'city'), strategies };
+}
+
+/** A run with its directions in the same file (story-try.json). */
+export function parseRouteStory(value: unknown, c: Check, satellites: number, sites: readonly Site[], window_s: number): RouteStory {
+  const root = c.object(value, '');
+  const info = parseInfo(root, c, window_s);
+  const { strategies, duration_s } = info.settings;
+  const directions = c.list(c.field(root, 'directions', ''), 'directions', (v, p) => parseDirection(v, p, c, strategies, duration_s + 1, satellites, sites));
+  if (directions.length === 0) c.fail('directions', 'is empty');
+  return { ...info, directions };
+}
+
+/** story-route.json: the run and the file of each direction. */
+export function parseRouteIndex(value: unknown, c: Check, sites: readonly Site[], window_s: number): RouteIndex {
+  const root = c.object(value, '');
+  const info = parseInfo(root, c, window_s);
+  const directions = c.list(c.field(root, 'directions', ''), 'directions', (v, p) => {
     const o = c.object(v, p);
-    const so = c.object(get(o, 'strategies', p), `${p}.strategies`);
-    const strategies: Record<string, StrategyRun> = {};
-    for (const name of settings.strategies) strategies[name] = run(get(so, name, `${p}.strategies`), `${p}.strategies.${name}`);
-    return { from: site(get(o, 'from', p), `${p}.from`, 'city'), to: site(get(o, 'to', p), `${p}.to`, 'city'), strategies };
+    return {
+      from: siteOf(c, sites, c.field(o, 'from', p), `${p}.from`, 'city'),
+      to: siteOf(c, sites, c.field(o, 'to', p), `${p}.to`, 'city'),
+      file: c.string(c.field(o, 'file', p), `${p}.file`),
+    };
   });
   if (directions.length === 0) c.fail('directions', 'is empty');
+  return { ...info, directions };
+}
 
-  const so = c.object(get(root, 'sources', ''), 'sources');
-  return {
-    sources: { routes: str(so, 'routes', 'sources'), drops: str(so, 'drops', 'sources'), summary: str(so, 'summary', 'sources') },
-    settings,
-    run_start_s,
-    directions,
-  };
+/** The file of one direction of story-route.json, refused if it is another direction's. */
+export function parseDirectionFile(value: unknown, c: Check, index: RouteIndex, entry: DirectionEntry, satellites: number, sites: readonly Site[]): Direction {
+  const d = parseDirection(value, '', c, index.settings.strategies, index.settings.duration_s + 1, satellites, sites);
+  if (d.from !== entry.from || d.to !== entry.to) c.fail('from', `and to are ${d.from} and ${d.to}, but story-route.json says ${entry.from} and ${entry.to}`);
+  return d;
 }

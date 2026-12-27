@@ -51,11 +51,13 @@ proof, and it is part of the check.
 
 ### 3.2 What an on-demand run is
 
-- The best-case model, the laser pattern `three`, a re-plan every 15 s, planner `start`,
+- The best-case model, the laser pattern `three`, a re-plan every 15 s, planner `start`
+  (`whole-interval` since Phase 7: only links predicted to stay up until the next re-plan),
   backup on, and the plan time of Phases 3 to 5: the settings of the saved route story.
 - Three strategies: lowest-delay, keep-until-broken and threshold 2 ms. Longest-lived is
   left to the saved runs: it looks 900 s ahead, which at 1 s steps holds 358 MiB of
-  positions in the browser (measured) against 33 MiB without it.
+  positions in the browser (measured) against 33 MiB without it (58 MiB with
+  `whole-interval`).
 - It starts at the start of the exported position window and lasts 600 s, or the whole
   window if that is shorter. It lies inside the window so that the globe draws the
   satellites from the exported positions.
@@ -84,8 +86,9 @@ The `dashboard` step of the check builds the WebAssembly program and runs it in 
 
 - **Against the saved story.** The saved pair, with the saved story's four strategies and
   window, run in WebAssembly and turned into the story's shape by the page's own converter
-  (`dashboard/src/engine/from-csv.ts`), must reproduce `story-route.json`, which comes from
-  the native engine through the Python export. Every interval, route, drop, cause and
+  (`dashboard/src/engine/from-csv.ts`), must reproduce the saved story (since Phase 7 the
+  first direction's pair of `story-route.json`, and `story-try.json`), which comes from the
+  native engine through the Python export. Every interval, route, drop, cause and
   summary count must be equal, and every delay within 1e-9 ms.
 - **Against the native program.** A run between two free points (64.1 N 21.9 W and 43.1 N
   131.9 E) with the three on-demand strategies must equal the native routing program's

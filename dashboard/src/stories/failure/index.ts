@@ -3,6 +3,7 @@
 
 import { Clock } from '../../clock/clock';
 import { ClockView } from '../../clock/clock-view';
+import { gateByPositions } from '../../clock/position-gate';
 import { parseLinks, type CommonData } from '../../data/common';
 import { GlobeView } from '../../globe/globe-view';
 import { earth } from '../../globe/layers';
@@ -54,7 +55,11 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     parseFailureStory(v, c, manifest.satellites, data.sites, manifest.settings.window_s),
   );
   const pattern = typeof story.settings.pattern === 'string' ? story.settings.pattern : 'three';
-  const links = await data.source.json(`links-${pattern}.json`, (v, c) => parseLinks(v, c, manifest.satellites));
+  const opening = story.scenarios[0] as Scenario;
+  const [links] = await Promise.all([
+    data.source.json(`links-${pattern}.json`, (v, c) => parseLinks(v, c, manifest.satellites)),
+    data.positions.load(opening.run_start_s + startOf(opening)),
+  ]);
 
   root.innerHTML = `
     <section class="story failure">
@@ -156,6 +161,11 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
   };
 }
 
+/** The story time a scenario opens at: shortly before the break. */
+function startOf(scenario: Scenario): number {
+  return Math.max(scenario.failure_s - START_BEFORE_S, 0);
+}
+
 /** Everything that belongs to one scenario: its clock, lanes and panels. */
 class ScenarioView {
   private readonly clock: Clock;
@@ -168,7 +178,7 @@ class ScenarioView {
   constructor(
     private readonly scenario: Scenario,
     story: FailureStory,
-    data: CommonData,
+    private readonly data: CommonData,
     private readonly field: SatelliteField,
     sites: Float32Array,
     earthGroup: ReturnType<typeof earth>,
@@ -194,7 +204,7 @@ class ScenarioView {
       hold: { at_s: Math.max(scenario.failure_s - HOLD_LEAD_S, 0), real_s: scenario.pause_before_failure_real_s },
       speed: START_SPEED,
     });
-    this.clock.seek(Math.max(scenario.failure_s - START_BEFORE_S, 0));
+    this.clock.seek(startOf(scenario));
     this.clockView = new ClockView(this.clock, {
       marks: [{ t_s: scenario.failure_s, label: 'the break' }],
       spans: scenario.slow_motion,
@@ -208,18 +218,18 @@ class ScenarioView {
   }
 
   frame(real_s: number): void {
+    const notice = gateByPositions(this.clock, this.data.positions, this.scenario.run_start_s);
     this.clock.tick(real_s);
     const t = this.clock.t;
-    if (t !== this.drawn_t) {
+    if (t !== this.drawn_t && this.field.update(this.scenario.run_start_s + t)) {
       this.drawn_t = t;
-      this.field.update(this.scenario.run_start_s + t);
       for (const lane of this.lanes) lane.update(t);
       this.facts.update(t);
     }
     for (const lane of this.lanes) lane.zoom = this.globe.zoom;
-    this.clockView.update();
+    this.clockView.update(notice);
     this.globe.render();
-    document.body.dataset.ready = 'true';
+    if (!Number.isNaN(this.drawn_t)) document.body.dataset.ready = 'true';
   }
 
   dispose(): void {

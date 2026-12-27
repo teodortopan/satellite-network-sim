@@ -13,7 +13,7 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
 
   Window         full: two hours from the plan time; small (--small): seven minutes from the
                  failure story's run start (21:30:30), so that every story has positions.
-                 Sample step 60 s.
+                 Sample step 60 s. One position file per ten minutes (small: three).
   Positions      `propagate` over the window at the sample step, and over the first ten
                  minutes (small: the seven minutes) at 1 s for the error measurement; only the
                  satellites in planes (the `constellation` program at the plan time).
@@ -27,7 +27,13 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
                  longest-lived and threshold:2ms (the threshold in milliseconds the Phase 3
                  report's table shows halfway between the two extremes). Full: the six study
                  pairs, both directions, the whole window; small: New York to London, both
-                 directions, the seven minutes (--plan-time the plan time).
+                 directions, the seven minutes (--plan-time the plan time). The settings are
+                 in story-route.json, each direction in a file of its own.
+  Landing page   `routing` for the first of those pairs, both directions, for the first ten
+                 minutes of the window (small: the seven minutes), with the settings of every
+                 run made in the page: as the route story but for the on-demand strategies and
+                 planner whole-interval, which uses only links predicted to stay up until the
+                 next plan. story-try.json.
   Failure story  `failures` with Phase 4's default settings (python/run_phase4.py, Settings()
                  and common_arguments), realistic, pattern three, the three reaction modes, at
                  instant T1 (21:31:37), over the hand-picked run's window (21:30:30 for
@@ -58,10 +64,10 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
                  supgp.json and finals2000A.all, the ground data's gateways.json,
                  assumed_gateways.json, pop_codes.json, starlink_pops.csv and
                  starlink_geofeed.csv. The manifest's `engine` block holds what the page needs
-                 to run it with the route story's settings between two points of its own: the
+                 to run it with the landing page's settings between two points of its own: the
                  files, the settings, the on-demand strategies (lowest-delay,
                  keep-until-broken and threshold:2ms; longest-lived needs the most memory and
-                 time), the window it may run in (the position window) and the route story's
+                 time), the window it may run in (the position window) and the landing page's
                  argument list with placeholders for what a run chooses.
   Places         data/ground/places/places.json (Natural Earth's populated places, made by
                  python/fetch_places.py), copied unchanged to places.json: the names the page's
@@ -117,18 +123,27 @@ DEFAULT_OUT = REPO / "dashboard/public/data"
 DEFAULT_RESULTS = REPO / "results/dashboard"
 PHASE4_DATA = REPO / "docs/phase-4-data"
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 PLAN_TIME = r4.PLAN_TIME
 SAMPLE_STEP_S = 60
 WINDOW_S = {"full": 2 * 3600, "small": 7 * 60}
 ERROR_WINDOW_S = {"full": 10 * 60, "small": 7 * 60}
 ERROR_STEP_S = 1
+# How much of the window one position file covers. The page loads the file it is showing, so
+# the landing page's run (TRY_DURATION_S) has to fit in the first one. Small: shorter files,
+# so that the tests cross from one to the next.
+POSITION_FILE_S = {"full": 10 * 60, "small": 3 * 60}
 MAX_FILE_BYTES = 25 * 1024 * 1024  # Cloudflare Pages' limit per file (spec 4.2).
 PATTERNS = ("plus-grid", "three", "six")
 
 ROUTE_MODEL = "best-case"
 ROUTE_STRATEGIES = ("lowest-delay", "keep-until-broken", "longest-lived", "threshold:2ms")
 ROUTE_SMALL_PAIR = ("New York", "London")
+
+# The landing page: the first study pair under the on-demand strategies, for ten minutes from
+# the window start, planned with links predicted to stay up until the next plan.
+TRY_PLANNER = "whole-interval"
+TRY_DURATION_S = 10 * 60
 
 # The routing program in WebAssembly and its inputs, as the routing program reads them.
 ENGINE_DIR = "engine"
@@ -145,7 +160,7 @@ ENGINE_GROUND_FILES = (
 PLACES = REPO / "data/ground/places/places.json"
 PLACES_FILE = "places.json"
 ENGINE_STRATEGIES = ("lowest-delay", "keep-until-broken", "threshold:2ms")
-# What a run chooses, in the argument list: the route story's own command with these values
+# What a run chooses, in the argument list: the landing page's own command with these values
 # replaced by placeholders, the routes CSV to standard output (the WebAssembly entry counts
 # its lines) and the drops CSV to a file of the in-memory file system.
 ENGINE_PLACEHOLDERS = {
@@ -280,11 +295,17 @@ def route_run() -> r3.Run:
     return r3.Run("dashboard", "main", ROUTE_MODEL, ROUTE_STRATEGIES, serving="")
 
 
-def routing_command(exe: Path, cities: Path, duration_s: int, res: Path) -> list[str]:
-    """Phase 3's main settings (run_phase3.command), the best-case model."""
-    run = route_run()
+def try_run() -> r3.Run:
+    """The landing page's run, and the settings of every run made in the page."""
+    return r3.Run("try", "main", ROUTE_MODEL, ENGINE_STRATEGIES, planner=TRY_PLANNER, serving="")
+
+
+def routing_command(
+    run: r3.Run, exe: Path, cities: Path, duration_s: int, res: Path, name: str
+) -> list[str]:
+    """Phase 3's command (run_phase3.command) for `run`, its files called <name>.*."""
     command = r3.command(
-        run, exe / "routing", duration_s, res / "routing.routes.csv", res / "routing.drops.csv"
+        run, exe / "routing", duration_s, res / f"{name}.routes.csv", res / f"{name}.drops.csv"
     )
     command[command.index("--cities") + 1] = str(cities)
     command[command.index("--start") + 1] = WINDOW_START
@@ -453,13 +474,13 @@ def positions_array(path: Path, index: Index, samples: int) -> np.ndarray:
     return out
 
 
-def write_positions(out_dir: Path, positions: np.ndarray) -> list[dict]:
-    """Cut into files under MAX_FILE_BYTES, whole samples each."""
-    per_sample = positions.shape[1] * 3 * 4
-    per_file = (MAX_FILE_BYTES - 1) // per_sample
+def write_positions(out_dir: Path, positions: np.ndarray, file_s: int) -> list[dict]:
+    """One file per file_s seconds of the window. Two neighbours both hold the sample where
+    they meet, so every moment of the window lies between two samples of one file."""
+    per_file = file_s // SAMPLE_STEP_S
     entries = []
-    for n, first in enumerate(range(0, positions.shape[0], per_file)):
-        chunk = positions[first : first + per_file]
+    for n, first in enumerate(range(0, positions.shape[0] - 1, per_file)):
+        chunk = positions[first : first + per_file + 1]
         name = f"positions-{n}.bin"
         (out_dir / name).write_bytes(chunk.astype("<f4").tobytes())
         entries.append({"path": name, "first_sample": first, "samples": int(chunk.shape[0])})
@@ -560,10 +581,12 @@ def drop_element(r: dict, index: Index) -> list | None:
     return None
 
 
-def route_story(res: Path, index: Index, pairs: list[tuple[str, str]], duration_s: int) -> dict:
-    routes = read_csv(res / "routing.routes.csv")
-    drops = read_csv(res / "routing.drops.csv")
-    summary = r3.parse_summary((res / "routing.summary.txt").read_text(encoding="utf-8"))
+def route_story(
+    run: r3.Run, res: Path, name: str, index: Index, pairs: list[tuple[str, str]], duration_s: int
+) -> dict:
+    routes = read_csv(res / f"{name}.routes.csv")
+    drops = read_csv(res / f"{name}.drops.csv")
+    summary = r3.parse_summary((res / f"{name}.summary.txt").read_text(encoding="utf-8"))
     directions = [d for p in pairs for d in (p, (p[1], p[0]))]
     steps = duration_s + 1
     lanes: dict[tuple, list[dict]] = {}
@@ -572,7 +595,7 @@ def route_story(res: Path, index: Index, pairs: list[tuple[str, str]], duration_
     out = []
     for d in directions:
         strategies = {}
-        for s in ROUTE_STRATEGIES:
+        for s in run.strategies:
             rows = lanes.get((*d, s), [])
             if len(rows) != steps:
                 raise ExportError(f"routing: {d} {s}: {len(rows)} rows, expected {steps}")
@@ -630,35 +653,46 @@ def route_story(res: Path, index: Index, pairs: list[tuple[str, str]], duration_
         )
     return {
         "sources": {
-            "routes": "routing.routes.csv",
-            "drops": "routing.drops.csv",
-            "summary": "routing.summary.txt",
+            "routes": f"{name}.routes.csv",
+            "drops": f"{name}.drops.csv",
+            "summary": f"{name}.summary.txt",
         },
         "settings": {
             "model": ROUTE_MODEL,
-            "pattern": "three",
-            "replan_s": 15,
-            "planner": "start",
+            "pattern": run.pattern,
+            "replan_s": run.replan_s,
+            "planner": run.planner,
             "backup": "on",
-            "step_s": 1,
+            "step_s": r3.STEP_S,
             "start_utc": WINDOW_START,
             "duration_s": duration_s,
-            "strategies": list(ROUTE_STRATEGIES),
+            "strategies": list(run.strategies),
         },
         "run_start_s": whole(seconds_after(WINDOW_START, WINDOW_START)),
         "directions": out,
     }
 
 
+def write_route_story(out: Path, story: dict) -> None:
+    """story-route.json without the directions' data, and one file per direction with it: the
+    page loads only the direction it shows."""
+    entries = []
+    for n, d in enumerate(story["directions"]):
+        name = f"story-route-{n}.json"
+        write_json(out / name, d)
+        entries.append({"from": d["from"], "to": d["to"], "file": name})
+    write_json(out / "story-route.json", {**story, "directions": entries}, pretty=True)
+
+
 # ---------------------------------------------------------------------------------------
 # The engine in the page.
 # ---------------------------------------------------------------------------------------
 def engine_arguments(res: Path) -> list[str]:
-    """The route story's arguments (without the program) with ENGINE_PLACEHOLDERS."""
-    command = routing_command(Path("routing"), Path("cities.json"), 0, res)[1:]
+    """The landing page's arguments (without the program) with ENGINE_PLACEHOLDERS."""
+    command = routing_command(try_run(), Path("routing"), Path("cities.json"), 0, res, "try")[1:]
     for flag, placeholder in ENGINE_PLACEHOLDERS.items():
         if flag not in command:
-            raise ExportError(f"the route story's command has no {flag}")
+            raise ExportError(f"the landing page's command has no {flag}")
         command[command.index(flag) + 1] = placeholder
     return command
 
@@ -685,7 +719,7 @@ def copy_engine(engine: Path, out: Path) -> dict:
 
 
 def engine_block(files: dict, res: Path, window_s: int) -> dict:
-    run = route_run()
+    run = try_run()
     return {
         "program": {"js": files["program"][0], "wasm": files["program"][1]},
         "snapshot": files["snapshot"],
@@ -1076,6 +1110,9 @@ def export(args, mode: str) -> dict:
     if mode == "small":
         route_cities = inputs / f"pair.{r4.slug(ROUTE_SMALL_PAIR)}.json"
         r4.write_pair_cities(route_cities, ROUTE_SMALL_PAIR)
+    try_pair, try_s = route_pairs[0], min(TRY_DURATION_S, window_s)
+    try_cities = inputs / f"pair.{r4.slug(try_pair)}.json"
+    r4.write_pair_cities(try_cities, try_pair)
     failure_cities = inputs / f"pair.{r4.slug(FAILURE_PAIR)}.json"
     r4.write_pair_cities(failure_cities, FAILURE_PAIR)
     baselines = res / "baselines"
@@ -1119,8 +1156,15 @@ def export(args, mode: str) -> dict:
         (
             run_program,
             "routing",
-            routing_command(exe, route_cities, window_s, res),
+            routing_command(route_run(), exe, route_cities, window_s, res, "routing"),
             res / "routing.summary.txt",
+            True,
+        ),
+        (
+            run_program,
+            "routing (landing page)",
+            routing_command(try_run(), exe, try_cities, try_s, res, "try"),
+            res / "try.summary.txt",
             True,
         ),
         (baseline_failure,),
@@ -1238,7 +1282,9 @@ def export(args, mode: str) -> dict:
     if not PLACES.is_file():
         raise ExportError(f"{PLACES} not found (python/fetch_places.py downloads it)")
     shutil.copyfile(PLACES, out / PLACES_FILE)
-    positions = write_positions(out, positions_array(res / "positions.csv", index, samples))
+    positions = write_positions(
+        out, positions_array(res / "positions.csv", index, samples), POSITION_FILE_S[mode]
+    )
     write_json(
         out / "satellites.json",
         {
@@ -1265,7 +1311,8 @@ def export(args, mode: str) -> dict:
         ),
         pretty=True,
     )
-    write_json(out / "story-route.json", route_story(res, index, route_pairs, window_s))
+    write_route_story(out, route_story(route_run(), res, "routing", index, route_pairs, window_s))
+    write_json(out / "story-try.json", route_story(try_run(), res, "try", index, [try_pair], try_s))
     write_json(
         out / "story-failure.json",
         {

@@ -5,7 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { brightPixels, colours, expectClockClear, expectShown, open, readCsv, readData, readResult, SCREENSHOTS, seek, seekReadouts, SHOOT, utcPlus, watchErrors } from './helpers';
+import { brightPixels, colours, expectClockClear, expectShown, manifest, open, readCsv, readData, readResult, SCREENSHOTS, seek, seekReadouts, SHOOT, utcPlus, watchErrors } from './helpers';
 
 interface StoryFile {
   sources: { routes: string; summary: string };
@@ -13,6 +13,7 @@ interface StoryFile {
   directions: { from: number; to: number }[];
 }
 const story = readData('story-route.json') as StoryFile;
+const { positions } = readData('manifest.json') as { positions: { first_sample: number }[] };
 const sites = (readData('sites.json') as { sites: { name: string }[] }).sites;
 const name = (i: number): string => sites[i]?.name ?? '';
 const first = story.directions[0];
@@ -112,6 +113,49 @@ test('the route story loads, draws, follows the clock and shows the engine numbe
   }
 
   expect(errors).toEqual([]);
+});
+
+test('a pair is downloaded when it is chosen, and the first pair alone at the start', async ({ page }) => {
+  const files: string[] = [];
+  page.on('request', (r) => files.push(new URL(r.url()).pathname.split('/').pop() ?? ''));
+  await open(page, 'route');
+  expect(files.filter((f) => /^story-route-\d+\.json$/.test(f))).toEqual(['story-route-0.json']);
+  await page.locator('.segmented[aria-label="Direction"] button').nth(1).click();
+  await expect(page.locator('.story')).toHaveAttribute('data-from', name(first.to));
+  expect(files.filter((f) => /^story-route-\d+\.json$/.test(f))).toEqual(['story-route-0.json', 'story-route-1.json']);
+  expect(files).not.toContain('story-try.json');
+});
+
+test('a direction that cannot be downloaded is said, and the one on screen stays', async ({ page }) => {
+  await page.route('**/story-route-1.json', (r) => r.abort());
+  await open(page, 'route');
+  const buttons = page.locator('.segmented[aria-label="Direction"] button');
+  await buttons.nth(1).click();
+  await expect(page.locator('.load-note')).toContainText('could not be loaded');
+  await expect(page.locator('.story')).toHaveAttribute('data-from', name(first.from));
+  await page.unroute('**/story-route-1.json');
+  await buttons.nth(1).click();
+  await expect(page.locator('.story')).toHaveAttribute('data-from', name(first.to));
+  await expect(page.locator('.load-note')).toBeHidden();
+});
+
+test('the clock waits where the loaded positions end, says so, and goes on when they arrive', async ({ page }) => {
+  let release = (): void => undefined;
+  const held = new Promise<void>((done) => (release = done));
+  await page.route('**/positions-1.bin', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await open(page, 'route');
+  const edge = (positions[1]?.first_sample ?? 0) * manifest.settings.sample_step_s;
+  await seekReadouts(page, edge - 2);
+  await page.locator('.clock-play').click();
+  await expect(page.locator('.clock-status')).toHaveText(/loading the satellites/);
+  await expect(page.locator('.clock')).toHaveAttribute('data-t', String(edge));
+  await expect(page.locator('.clock-play')).toHaveAttribute('aria-pressed', 'true');
+  release();
+  await expect.poll(async () => Number(await page.locator('.clock').getAttribute('data-t'))).toBeGreaterThan(edge);
+  await expect(page.locator('.clock-status')).toHaveText('');
 });
 
 test('a strategy switched off is neither drawn nor charted', async ({ page }) => {

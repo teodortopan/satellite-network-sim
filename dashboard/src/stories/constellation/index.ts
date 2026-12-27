@@ -5,6 +5,7 @@
 import type { BufferAttribute } from 'three';
 import { Clock } from '../../clock/clock';
 import { ClockView } from '../../clock/clock-view';
+import { gateByPositions } from '../../clock/position-gate';
 import { parseLinks, type Links, type SiteKind } from '../../data/common';
 import { formatCount } from '../../format';
 import { siteScenePositions } from '../../globe/paths';
@@ -44,9 +45,10 @@ export const constellationStory: Story = {
 async function mount({ data, root }: StoryContext): Promise<() => void> {
   const { manifest } = data.source;
   const story = await data.source.json('story-constellation.json', (v, c) => parseConstellationStory(v, c, data.satellites));
-  const links = await Promise.all(
-    story.patterns.map((p) => data.source.json(p.file, (v, c) => parseLinks(v, c, manifest.satellites))),
-  );
+  const [links] = await Promise.all([
+    Promise.all(story.patterns.map((p) => data.source.json(p.file, (v, c) => parseLinks(v, c, manifest.satellites)))),
+    data.positions.load(0),
+  ]);
 
   root.innerHTML = `
     <section class="story constellation">
@@ -206,18 +208,18 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
 
   let drawn_t = Number.NaN;
   const stop = frameLoop((real_s) => {
+    const notice = gateByPositions(clock, data.positions, 0);
     clock.tick(real_s);
-    if (clock.t !== drawn_t || fresh) {
+    if ((clock.t !== drawn_t || fresh) && field.update(clock.t)) {
       drawn_t = clock.t;
-      field.update(clock.t);
       // What is drawn, read back from the drawn objects for the browser test.
       globeEl.dataset.drawnPattern = drawnLinks.pattern;
       globeEl.dataset.linksDrawn = String(field.linkIndexCount / 2);
       fresh = false;
     }
-    clockView.update();
+    clockView.update(notice);
     stage.render();
-    document.body.dataset.ready = 'true';
+    if (!Number.isNaN(drawn_t)) document.body.dataset.ready = 'true';
   });
 
   return () => {

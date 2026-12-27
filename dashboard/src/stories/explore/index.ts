@@ -2,7 +2,7 @@
 // the globe) and the routing program, compiled to WebAssembly, works out in their browser how
 // a message travels between them through the satellites (engine/client.ts runs it in a Web
 // Worker; engine/from-csv.ts turns its output into the route story's directions). Until then,
-// and while it works, the saved run of the route story's first pair plays. Everything below
+// and while it works, a saved run with the same settings plays. Everything below
 // the form is a RouteView; the numbers shown are the engine's, looked up at the clock's time.
 
 import type { CommonData } from '../../data/common';
@@ -79,7 +79,7 @@ function digest(text: string): string {
 interface Shown {
   directions: Direction[];
   trip: Trip;
-  /** 'saved' for the route story's run, 'computed' for one worked out here. */
+  /** 'saved' for the run made in advance, 'computed' for one worked out here. */
   origin: 'saved' | 'computed';
   run: Omit<RouteRun, 'direction' | 'from' | 'to'>;
 }
@@ -89,12 +89,13 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
   const { manifest } = source;
   const engine = manifest.engine;
   const [story, links, places] = await Promise.all([
-    source.json('story-route.json', (v, c) => parseRouteStory(v, c, manifest.satellites, data.sites, manifest.settings.window_s)),
+    source.json('story-try.json', (v, c) => parseRouteStory(v, c, manifest.satellites, data.sites, manifest.settings.window_s)),
     source.json(`links-${engine.settings.pattern}.json`, (v, c) => parseLinks(v, c, manifest.satellites)),
     source.json('places.json', parsePlaces).then(
       (list): { list: Place[]; error: null } => ({ list, error: null }),
       (error: unknown): { list: Place[]; error: unknown } => ({ list: [], error }),
     ),
+    data.positions.load(0),
   ]);
   const placeList = places.list;
   const index: PlaceIndex = placeIndex(placeList);
@@ -261,7 +262,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     headline.dataset.cause = h.kind === 'drop' || h.kind === 'never' ? h.cause : '';
   });
 
-  // ---- The saved run first: the route story's first pair, the on-demand rules. ----
+  // ---- The saved run first. ----
   const firstDirection = story.directions[0] as Direction;
   const back = story.directions.find((d) => d.from === firstDirection.to && d.to === firstDirection.from);
   const site = (i: number): TripPlace => {
@@ -538,6 +539,7 @@ function writeText(root: HTMLElement, strategies: readonly string[], span: { sta
   ]);
 
   fillFold(q('.sources-body'), [
+    'Whoever plans the routes here knows exactly where every satellite will be: real orbits are predicted very well, but not perfectly.',
     'This is the best case. A dish at each place may use any satellite it can see, and the whole trip stays in space. Real ' +
       'Starlink service usually comes down to a ground station on the way and continues over the internet; the saved run ' +
       '“When a satellite breaks” shows that kind of route.',

@@ -164,6 +164,15 @@ function succeeded(label: string, result: EngineResult): boolean {
   return false;
 }
 
+/** The engine block with another planner in its argument list. */
+function withPlanner(engine: EngineManifest, planner: string): EngineManifest {
+  const args = [...engine.arguments];
+  const i = args.indexOf('--planner');
+  if (i < 0) throw new Error('the engine block has no --planner');
+  args[i + 1] = planner;
+  return { ...engine, settings: { ...engine.settings, planner }, arguments: args };
+}
+
 /** The summary with the input paths of its "inputs:" line replaced. */
 function withoutPaths(summary: string): string {
   return summary.replace(/^( {2}inputs: snapshot )\S+, ground \S+, cities \S+,/m, '$1<snapshot>, ground <ground>, cities <cities>,');
@@ -198,7 +207,10 @@ async function main(): Promise<number> {
     const engine: EngineManifest = settings.parseEngine(manifestJson, new checks.Check('manifest.json'));
     const satellites = common.parseSatellites(json('satellites.json'), new checks.Check('satellites.json'), manifest.satellites);
     const sites = common.parseSites(json('sites.json'), new checks.Check('sites.json'));
-    const story = routeData.parseRouteStory(json('story-route.json'), new checks.Check('story-route.json'), manifest.satellites, sites, manifest.settings.window_s);
+    const window_s = manifest.settings.window_s;
+    const landing = routeData.parseRouteStory(json('story-try.json'), new checks.Check('story-try.json'), manifest.satellites, sites, window_s);
+    const routes = routeData.parseRouteIndex(json('story-route.json'), new checks.Check('story-route.json'), sites, window_s);
+    const firstPair = routes.directions.slice(0, 2).map((d) => routeData.parseDirectionFile(json(d.file), new checks.Check(d.file), routes, d, manifest.satellites, sites));
 
     const index = (kind: string): Map<string, number> =>
       new Map(sites.flatMap((s, i) => (s.kind === kind ? [[s.name, i] as [string, number]] : [])));
@@ -218,9 +230,8 @@ async function main(): Promise<number> {
     const base = { factory, wasm, files, engine };
     let passed = true;
 
-    // (a) The route story's first pair.
-    const first = story.directions[0];
-    if (first === undefined) throw new Error('story-route.json has no direction');
+    // (a) The saved runs the page shows: the landing page's, and the route story's first pair
+    // (other planner, one more strategy), each with its own settings.
     const known = (JSON.parse(readFileSync(join(REPO, 'data/ground/cities.json'), 'utf8')) as { cities: { name: string; country: string; region: string; geofeed_city: string }[] }).cities;
     const point = (i: number): EnginePoint => {
       const site = sites[i];
@@ -228,21 +239,30 @@ async function main(): Promise<number> {
       const city = known.find((c) => c.name === site.name);
       return { name: site.name, lat_deg: site.lat_deg, lon_deg: site.lon_deg, ...(city ? { country: city.country, region: city.region, geofeed_city: city.geofeed_city } : {}) };
     };
-    const { start_utc, duration_s, strategies } = story.settings;
-    console.log(`(a) the route story: ${sites[first.from]?.name ?? '?'} - ${sites[first.to]?.name ?? '?'}, ${strategies.join(', ')}, ${start_utc} for ${duration_s} s`);
-    const a = await timedRun(run, { ...base, from: point(first.from), to: point(first.to), start_utc, duration_s, strategies });
-    timing('wasm', a, duration_s);
-    const da = new Differences();
-    if (succeeded('(a)', a.result)) {
-      const { from, to } = a.result.names;
-      const converted: Direction[] = fromCsv.directionsFromCsv(a.result, { directions: [[from, to], [to, from]], strategies, start_utc, duration_s }, lookups);
-      da.same('directions', converted, story.directions.slice(0, 2));
-    } else {
-      da.add('(a)', 'the run failed');
+    const saved: { label: string; file: string; settings: typeof landing.settings; directions: Direction[] }[] = [
+      { label: '(a1) the landing page', file: 'story-try.json', settings: landing.settings, directions: landing.directions },
+      { label: '(a2) the route story', file: 'story-route.json', settings: routes.settings, directions: firstPair },
+    ];
+    for (const { label, file, settings: s, directions } of saved) {
+      const first = directions[0];
+      if (first === undefined) throw new Error(`${file} has no direction`);
+      const { start_utc, duration_s, strategies } = s;
+      console.log(`${label}: ${sites[first.from]?.name ?? '?'} - ${sites[first.to]?.name ?? '?'}, planner ${s.planner}, ${strategies.join(', ')}, ${start_utc} for ${duration_s} s`);
+      const a = await timedRun(run, { ...base, engine: withPlanner(engine, s.planner), from: point(first.from), to: point(first.to), start_utc, duration_s, strategies });
+      timing('wasm', a, duration_s);
+      const da = new Differences();
+      if (succeeded(label, a.result)) {
+        const { from, to } = a.result.names;
+        const converted: Direction[] = fromCsv.directionsFromCsv(a.result, { directions: [[from, to], [to, from]], strategies, start_utc, duration_s }, lookups);
+        da.same('directions', converted, directions);
+      } else {
+        da.add(label, 'the run failed');
+      }
+      passed = da.report(label) && passed;
     }
-    passed = da.report('(a)') && passed;
 
-    // (b) Two chosen points, the on-demand strategies, against the native program.
+    // (b) Two chosen points, as the page runs them, against the native program.
+    const { start_utc, duration_s } = landing.settings;
     const [p, q] = CUSTOM;
     console.log(`(b) chosen points: ${p.name} - ${q.name}, ${engine.strategies.join(', ')}, ${start_utc} for ${duration_s} s`);
     const b = await timedRun(run, { ...base, from: p, to: q, start_utc, duration_s });
