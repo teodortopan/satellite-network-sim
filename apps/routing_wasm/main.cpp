@@ -3,7 +3,7 @@
 // only the streams differ, because a page has no files and no terminal:
 //
 //  - the arguments are the routing program's, with --out - (the routes CSV to "standard
-//    output") and the inputs and --drops-out in Emscripten's in-memory file system;
+//    output") and the inputs, --drops-out and --legs-out in Emscripten's in-memory file system;
 //  - the routes CSV goes to /run/routes.csv through a buffer that counts its lines and hands
 //    each count to Module.onRoutesLine (when the caller set one), so a page can show progress;
 //  - the summary goes to /run/summary.txt and every other message to /run/messages.txt

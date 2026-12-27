@@ -12,9 +12,11 @@ export interface Place {
   lat_deg: number;
   lon_deg: number;
   population: number;
+  /** ISO 3166, two letters; empty where the source has none. */
+  countryCode: string;
 }
 
-export const PLACE_FIELDS = ['name', 'region', 'country', 'lat_deg', 'lon_deg', 'population'] as const;
+export const PLACE_FIELDS = ['name', 'region', 'country', 'lat_deg', 'lon_deg', 'population', 'country_code'] as const;
 
 export function parsePlaces(value: unknown, c: Check): Place[] {
   const root = c.object(value, '');
@@ -32,6 +34,8 @@ export function parsePlaces(value: unknown, c: Check): Place[] {
     if (Math.abs(lon) > 180) c.fail(`${p}[4]`, `is ${lon}, not a longitude`);
     const population = c.integer(row[5], `${p}[5]`);
     if (population < 0) c.fail(`${p}[5]`, 'should not be negative');
+    const countryCode = c.string(row[6], `${p}[6]`);
+    if (!/^([A-Z]{2})?$/.test(countryCode)) c.fail(`${p}[6]`, `is "${countryCode}", not two capital letters or empty`);
     return {
       name,
       region: c.string(row[1], `${p}[1]`),
@@ -39,6 +43,7 @@ export function parsePlaces(value: unknown, c: Check): Place[] {
       lat_deg: lat,
       lon_deg: lon,
       population,
+      countryCode,
     };
   });
   if (places.length === 0) c.fail('rows', 'is empty');

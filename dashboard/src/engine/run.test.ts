@@ -1,21 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { citiesFile, EngineRequestError, pointNames, runEngine, sanitizeName, stepsOf, type EngineFactory, type EngineModule, type EngineModuleOptions, type EngineRequest } from './run';
+import { citiesFile, EngineNoServiceError, EngineRequestError, pointNames, runEngine, sanitizeName, stepsOf, type EngineFactory, type EngineModule, type EngineModuleOptions, type EngineRequest } from './run';
 import type { EngineManifest } from './settings';
 
+const SETTINGS = { pattern: 'three', replan_s: 15, planner: 'start', backup: 'on', step_s: 1, plan_time_utc: '2026-11-18T21:15:00', roles: 'study' };
 const ENGINE: EngineManifest = {
   program: { js: 'engine/satsim-routing.js', wasm: 'engine/satsim-routing.wasm' },
   snapshot: ['engine/snapshot/gp.json', 'engine/snapshot/finals2000A.all'],
-  ground: ['engine/ground/gateways.json'],
-  settings: { model: 'best-case', pattern: 'three', replan_s: 15, planner: 'start', backup: 'on', step_s: 1, plan_time_utc: '2026-11-18T21:15:00', roles: 'study' },
+  ground: ['engine/ground/gateways.json', 'engine/ground/starlink_geofeed.csv'],
+  settings: { model: 'best-case', ...SETTINGS },
   strategies: ['lowest-delay', 'keep-until-broken', 'threshold:2ms'],
   window: { start_utc: '2026-11-18T21:30:30', duration_s: 420 },
-  arguments: ['--snapshot', '{snapshot}', '--ground', '{ground}', '--cities', '{cities}', '--start', '{start_utc}', '--duration-s', '{duration_s}', '--strategies', '{strategies}', '--out', '-', '--drops-out', '{drops}', '--plan-time', '2026-11-18T21:15:00'],
+  arguments: ['--snapshot', '{snapshot}', '--ground', '{ground}', '--cities', '{cities}', '--start', '{start_utc}', '--duration-s', '{duration_s}', '--strategies', '{strategies}', '--out', '-', '--drops-out', '{drops}', '--legs-out', '{legs}', '--plan-time', '2026-11-18T21:15:00'],
+  customer: {
+    settings: { model: 'realistic', ...SETTINGS, serving: 'highest-elevation' },
+    strategies: ['lowest-delay'],
+    arguments: ['--model', 'realistic', '--snapshot', '{snapshot}', '--ground', '{ground}', '--cities', '{cities}', '--start', '{start_utc}', '--duration-s', '{duration_s}', '--strategies', '{strategies}', '--out', '-', '--drops-out', '{drops}', '--legs-out', '{legs}'],
+  },
 };
 
 const FILES = new Map([
   ['engine/snapshot/gp.json', new Uint8Array([1, 2])],
   ['engine/snapshot/finals2000A.all', new Uint8Array([3])],
   ['engine/ground/gateways.json', new Uint8Array([4, 5, 6])],
+  ['engine/ground/starlink_geofeed.csv', new TextEncoder().encode('10.0.0.0/24,IS,IS-1,Reykjavik,\n10.0.1.0/24,DE,DE-BE,Berlin,\n10.0.2.0/24,XK,,,\n')],
 ]);
 
 interface Fake {
@@ -26,7 +33,7 @@ interface Fake {
 }
 
 /** A stand-in for the Emscripten module: an in-memory FS and a main that writes one row per direction and strategy per step. */
-function fake(exitCode = 0): Fake {
+function fake(exitCode = 0, homePops: readonly string[] = []): Fake {
   const state: Fake = { factory: async () => Promise.reject(new Error('unused')), calls: [], files: new Map(), instances: 0 };
   state.factory = (options: EngineModuleOptions): Promise<EngineModule> => {
     state.instances += 1;
@@ -54,9 +61,12 @@ function fake(exitCode = 0): Fake {
         const strategies = value('--strategies').split(',');
         const steps = Number(value('--duration-s')) + 1;
         let csv = 'header\n';
+        let legs = 'legs header\n';
         let lines = 1;
         options.onRoutesLine(lines);
         for (let k = 0; k < steps; k++) {
+          legs += `legs ${k}\n`;
+          files.set(value('--legs-out'), legs);
           for (let row = 0; row < 2 * strategies.length; row++) {
             files.set('/run/routes.csv', csv);
             csv += `row ${k}\n`;
@@ -65,7 +75,7 @@ function fake(exitCode = 0): Fake {
         }
         files.set('/run/routes.csv', csv);
         files.set(value('--drops-out'), 'drops header\n');
-        files.set('/run/summary.txt', `routing summary\n  checks: ${exitCode === 0 ? 'PASSED' : 'FAILED'}\n`);
+        files.set('/run/summary.txt', `routing summary\n${homePops.map((line) => `    ${line}\n`).join('')}  checks: ${exitCode === 0 ? 'PASSED' : 'FAILED'}\n`);
         files.set('/run/messages.txt', exitCode === 0 ? '' : 'routing: checks failed\n');
         return exitCode;
       },
@@ -97,7 +107,7 @@ describe('a run of the engine', () => {
     const result = await runEngine(request(f, { onProgress: (done, total) => progress.push([done, total]) }));
     expect(result.exitCode).toBe(0);
     expect(f.calls).toEqual([
-      ['--snapshot', '/data/snapshot', '--ground', '/data/ground', '--cities', '/data/cities.json', '--start', '2026-11-18T21:31:00', '--duration-s', '4', '--strategies', 'lowest-delay,keep-until-broken,threshold:2ms', '--out', '-', '--drops-out', '/run/drops.csv', '--plan-time', '2026-11-18T21:15:00'],
+      ['--snapshot', '/data/snapshot', '--ground', '/data/ground', '--cities', '/data/cities.json', '--start', '2026-11-18T21:31:00', '--duration-s', '4', '--strategies', 'lowest-delay,keep-until-broken,threshold:2ms', '--out', '-', '--drops-out', '/run/drops.csv', '--legs-out', '/run/legs.csv', '--plan-time', '2026-11-18T21:15:00'],
     ]);
     expect(f.files.get('/data/snapshot/gp.json')).toEqual(new Uint8Array([1, 2]));
     expect(f.files.get('/data/snapshot/finals2000A.all')).toEqual(new Uint8Array([3]));
@@ -121,6 +131,7 @@ describe('a run of the engine', () => {
     ]);
     expect(result.routesCsv.split('\n')).toHaveLength(1 + 5 * 6 + 1);
     expect(result.dropsCsv).toBe('drops header\n');
+    expect(result.legsCsv).toBe(`legs header\n${[0, 1, 2, 3, 4].map((k) => `legs ${k}\n`).join('')}`);
     expect(result.summary).toBe('routing summary\n  checks: PASSED\n');
     expect(result.stderr).toBe('');
     expect(result.names).toEqual({ from: 'Reykjavík Iceland', to: 'Vladivostok' });
@@ -146,6 +157,7 @@ describe('a run of the engine', () => {
     expect(failed.stderr).toBe('routing: --start is not a time\n');
     expect(failed.routesCsv).toBe('');
     expect(failed.dropsCsv).toBe('');
+    expect(failed.legsCsv).toBe('');
     expect(failed.summary).toBe('');
     const checks = await runEngine(request(fake(1)));
     expect(checks.exitCode).toBe(1);
@@ -169,16 +181,59 @@ describe('a run of the engine', () => {
   });
 });
 
+describe('a realistic run', () => {
+  const from = { name: 'Reykjavík, Iceland', lat_deg: 64.1, lon_deg: -21.9, country_code: 'IS', region: 'IS-1', geofeed_city: 'Reykjavik' };
+  const to = { name: 'Berlin', lat_deg: 52.5, lon_deg: 13.4, country_code: 'DE' };
+
+  it('uses the customer part of the engine block and the places\' countries alone', async () => {
+    const f = fake(0, ['Reykjavík Iceland: lhr (London), level country', 'Berlin: fra (Frankfurt), level country']);
+    const result = await runEngine(request(f, { from, to, model: 'realistic' }));
+    expect(f.calls[0]?.slice(0, 2)).toEqual(['--model', 'realistic']);
+    expect(f.calls[0]?.[f.calls[0].indexOf('--strategies') + 1]).toBe('lowest-delay');
+    expect((JSON.parse(result.citiesJson) as { cities: unknown }).cities).toEqual([
+      { name: 'Reykjavík Iceland', country: 'IS', region: 'ZZ', geofeed_city: 'ZZ', lat: 64.1, lon: -21.9 },
+      { name: 'Berlin', country: 'DE', region: 'ZZ', geofeed_city: 'ZZ', lat: 52.5, lon: 13.4 },
+    ]);
+  });
+
+  it('is refused, naming the place, before it starts when no address of its country is listed', async () => {
+    const f = fake();
+    const refused = async (extra: Partial<EngineRequest>): Promise<unknown> =>
+      runEngine(request(f, { from, to, model: 'realistic', ...extra })).then(
+        () => 'accepted',
+        (error: unknown) => error,
+      );
+    const none = await refused({ to: { name: 'Hargeysa', lat_deg: 9.6, lon_deg: 44.1, country_code: '' } });
+    expect(none).toBeInstanceOf(EngineNoServiceError);
+    expect((none as Error).message).toMatch(/^Hargeysa: no country code is known/);
+    expect(await refused({ from: { name: 'Somewhere', lat_deg: 9.6, lon_deg: 44.1 } })).toBeInstanceOf(EngineNoServiceError);
+    const iran = await refused({ from: { name: 'Tehran', lat_deg: 35.7, lon_deg: 51.4, country_code: 'IR' } });
+    expect(iran).toBeInstanceOf(EngineNoServiceError);
+    expect((iran as Error).message).toMatch(/^Tehran: Starlink's address list has no address for its country \(IR\)/);
+    expect(await refused({ to: { ...to, country_code: 'de' } })).toBeInstanceOf(EngineRequestError);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('is refused after it ran when the program found no exit point for a place', async () => {
+    const f = fake(0, ['Reykjavík Iceland: lhr (London), level country', 'Pristina: none, level none']);
+    const run = runEngine(request(f, { from, to: { name: 'Pristina', lat_deg: 42.7, lon_deg: 21.2, country_code: 'XK' }, model: 'realistic' }));
+    await expect(run).rejects.toThrow(EngineNoServiceError);
+    await expect(run).rejects.toThrow(/^Pristina: /);
+  });
+});
+
 describe('the rows of a run that goes on', () => {
   it('are handed over in whole steps, first after one re-plan interval, each a beginning of the whole', async () => {
     const f = fake();
-    const parts: [string, number][] = [];
+    const parts: [string, number, string][] = [];
     const engine = { ...ENGINE, settings: { ...ENGINE.settings, replan_s: 3 } };
-    const result = await runEngine(request(f, { engine, duration_s: 9, onRows: (csv, steps) => parts.push([csv, steps]) }));
+    const result = await runEngine(request(f, { engine, duration_s: 9, onRows: (csv, steps, legs) => parts.push([csv, steps, legs]) }));
     expect(parts.length).toBeGreaterThan(0);
     // The stand-in's file, like the program's, is a little behind the lines it reports.
     expect(parts[0]?.[1]).toBe(2);
-    for (const [csv, steps] of parts) {
+    for (const [csv, steps, legs] of parts) {
+      expect(legs.split('\n').length - 2).toBeGreaterThanOrEqual(steps);
+      expect(result.legsCsv.startsWith(legs)).toBe(true);
       expect(csv.split('\n')).toHaveLength(1 + steps * 6 + 1);
       expect(result.routesCsv.startsWith(csv)).toBe(true);
     }

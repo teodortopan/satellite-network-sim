@@ -3,7 +3,7 @@
 // needs; the worker only runs.
 
 import type { EnginePoint, EngineResult } from './run';
-import type { EngineManifest } from './settings';
+import type { EngineManifest, EngineModel } from './settings';
 
 /** Sent once to each new worker: the program and its inputs, already downloaded and checked. */
 export interface InitMessage {
@@ -25,14 +25,18 @@ export interface RunMessage {
   start_utc: string;
   duration_s: number;
   strategies: string[];
+  model: EngineModel;
 }
 
 export type ToWorker = InitMessage | RunMessage;
 
 export type FromWorker =
   | { type: 'progress'; id: number; done: number; total: number }
-  /** The routes CSV of the run's first `steps` steps, while it goes on (run.ts onRows). */
-  | { type: 'rows'; id: number; routesCsv: string; steps: number }
+  /** The routes and legs CSVs of the run's first `steps` steps, while it goes on (run.ts onRows). */
+  | { type: 'rows'; id: number; routesCsv: string; steps: number; legsCsv: string }
   | { type: 'result'; id: number; result: EngineResult }
-  /** `kind`: 'request' for a request refused before the program started, else 'failed'. */
-  | { type: 'error'; id: number; kind: 'request' | 'failed'; message: string };
+  /**
+   * `kind`: 'request' for a request refused before the program started, 'no-service' for a
+   * realistic run from a place without an exit point, else 'failed'.
+   */
+  | { type: 'error'; id: number; kind: 'request' | 'no-service' | 'failed'; message: string };

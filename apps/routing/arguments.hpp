@@ -66,6 +66,8 @@ struct Options {
   std::string out;
   /// --drops-out: the drops CSV (not written when unset).
   std::optional<std::filesystem::path> drops_out = std::nullopt;
+  /// --legs-out: the legs CSV (legs.hpp; not written when unset).
+  std::optional<std::filesystem::path> legs_out = std::nullopt;
   /// --links-out: where to write the laser links used.
   std::optional<std::filesystem::path> links_out = std::nullopt;
 };
@@ -79,18 +81,19 @@ struct ParsedArguments {
 
 /// Parses the command line, without the program name. --help or -h anywhere wins. Rejected,
 /// besides everything app::parse_input_options rejects: unknown or repeated options, a missing
-/// value or required option, an empty --out, --drops-out or --links-out, a --drops-out of "-",
-/// an unknown model, planner, serving rule, backup setting or direction set, a strategy list
-/// that is empty, has an empty item, an unknown strategy or one named twice, a re-plan interval
-/// or serving slot that is not a positive number of seconds (at most 9 decimals) or not a whole
-/// multiple of the step, and a hop delay that is not a finite number of milliseconds >= 0.
+/// value or required option, an empty --out, --drops-out, --legs-out or --links-out, a
+/// --drops-out or --legs-out of "-", an unknown model, planner, serving rule, backup setting or
+/// direction set, a strategy list that is empty, has an empty item, an unknown strategy or one
+/// named twice, a re-plan interval or serving slot that is not a positive number of seconds (at
+/// most 9 decimals) or not a whole multiple of the step, and a hop delay that is not a finite
+/// number of milliseconds >= 0.
 [[nodiscard]] ParsedArguments parse_arguments(std::span<const std::string_view> args);
 
-/// Every option name parse_arguments reads: app::kRequiredInputOptionNames, the routing
-/// program's own required ones (--model, --strategies, --replan-s, --out),
-/// app::kOptionalInputOptionNames, then its own optional ones. The first
-/// kRoutingRequiredOptionCount are required. For programs that take the routing program's
-/// options and more (the failures program).
+/// Every option name parse_arguments reads but --legs-out, which only the routing program has:
+/// app::kRequiredInputOptionNames, the routing program's own required ones (--model,
+/// --strategies, --replan-s, --out), app::kOptionalInputOptionNames, then its own optional
+/// ones. The first kRoutingRequiredOptionCount are required. For programs that take the routing
+/// program's options and more (the failures program).
 [[nodiscard]] std::vector<std::string_view> routing_option_names();
 inline constexpr std::size_t kRoutingRequiredOptionCount = 11;
 

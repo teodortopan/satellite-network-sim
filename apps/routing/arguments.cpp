@@ -35,7 +35,7 @@ constexpr std::string_view kUsage =
                [--planner <start|whole-interval>]
                [--serving <highest-elevation|longest-in-view|highest-whole-slot|with-route>]
                [--serving-slot-s <s>] [--backup <on|off>] [--hop-delay-ms <ms>]
-               [--directions <both|forward>] [--drops-out <csv>]
+               [--directions <both|forward>] [--drops-out <csv>] [--legs-out <csv>]
                [--shells <name,...>] [--shells-file <file>]
                [--roles <study|validation|all>]
                [--range-cap-km <km>] [--sun-exclusion-deg <deg>] [--lock-on-s <s>]
@@ -80,6 +80,9 @@ standard error when the routes CSV does. Every step is checked (spec 6.1).
   --directions <set>          both directions of every pair (default) or forward (the
                               file's from-to only)
   --drops-out <path>          drops CSV to write, one row per drop event
+  --legs-out <path>           legs CSV to write, one row per ok row of the routes CSV: the
+                              length and time of each part of the route (up, lasers, down
+                              and, realistic, the cables through the home PoP)
   --shells <name,...>         only these shells (default: all)
   --shells-file <file>        shell definitions and excluded groups to classify with, as JSON
   --roles <set>               city pairs to compute: study, validation or all (default all)
@@ -122,11 +125,13 @@ constexpr std::array<std::string_view, 4> kRequiredOwn = {"--model", "--strategi
 constexpr std::array<std::string_view, 8> kOptionalOwn = {
     "--planner",      "--serving",    "--serving-slot-s", "--backup",
     "--hop-delay-ms", "--directions", "--drops-out",      "--links-out"};
+// Read by parse_arguments only: the failures program, which shares the others, has no legs CSV.
+constexpr std::string_view kLegsOut = "--legs-out";
 
 static_assert(app::kRequiredInputOptionNames.size() + kRequiredOwn.size() ==
               kRoutingRequiredOptionCount);
 
-// Every option name: the shared required ones, ours, the shared optional ones, ours.
+// Every option name but --legs-out: the shared required ones, ours, the shared optional ones, ours.
 std::vector<std::string_view> option_names() {
   std::vector<std::string_view> names;
   for (const auto& group : {std::span<const std::string_view>(app::kRequiredInputOptionNames),
@@ -280,6 +285,12 @@ std::variant<Options, std::string> parse_routing_options(const app::OptionLookup
     }
     options.drops_out = std::filesystem::path(*path);
   }
+  if (const auto path = value_of(kLegsOut)) {
+    if (path->empty() || *path == "-") {
+      return std::string("--legs-out must name a file");
+    }
+    options.legs_out = std::filesystem::path(*path);
+  }
   if (const auto path = value_of("--links-out")) {
     if (path->empty()) {
       return std::string("--links-out is empty");
@@ -296,7 +307,8 @@ ParsedArguments parse_arguments(std::span<const std::string_view> args) {
     result.help = true;
     return result;
   }
-  const std::vector<std::string_view> names = option_names();
+  std::vector<std::string_view> names = option_names();
+  names.push_back(kLegsOut);
   const app::OptionValues read = app::read_option_values(args, names);
   if (read.error) {
     return failure(*read.error);

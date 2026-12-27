@@ -3,8 +3,8 @@
 
 One run saves, under <out>/ (default data/ground/places/):
 
-  places.json     One row per place: name, region, country, latitude, longitude, population.
-                  Largest population first; 0 where Natural Earth has none.
+  places.json     One row per place: name, region, country, latitude, longitude, population,
+                  country code. Largest population first; 0 where Natural Earth has none.
   metadata.json   source URL, UTC fetch time, sha256 and size of the response, the licence
                   and the number of rows.
 
@@ -15,7 +15,9 @@ same project the dashboard's land outlines come from. It is a map maker's select
 the dashboard by clicking the globe.
 
 Only the fields the dashboard shows are kept. Latitude and longitude are WGS-84 degrees,
-taken from each feature's point and rounded to four decimals (about 11 m).
+taken from each feature's point and rounded to four decimals (about 11 m). The country code
+is ISO 3166's two letters, which the engine looks up in SpaceX's address list; it is empty
+where Natural Earth has none (it writes -99).
 
 Download rules, the same as fetch_elements.py: the URL is requested exactly once, nothing is
 retried, and the first error stops the run with nothing written.
@@ -38,7 +40,7 @@ SOURCE_URL = (
     f"{RELEASE}/geojson/ne_10m_populated_places_simple.geojson"
 )
 LICENCE = "public domain (Natural Earth terms of use)"
-FIELDS = ("name", "region", "country", "lat_deg", "lon_deg", "population")
+FIELDS = ("name", "region", "country", "lat_deg", "lon_deg", "population", "country_code")
 MIN_PLACES = 5000  # Far below the real count; guards against a cut-off response.
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "data" / "ground" / "places"
@@ -47,6 +49,17 @@ DEFAULT_OUT = Path(__file__).resolve().parent.parent / "data" / "ground" / "plac
 def text(properties: dict, key: str) -> str:
     value = properties.get(key)
     return value.strip() if isinstance(value, str) else ""
+
+
+def country_code(url: str, properties: dict) -> str:
+    """ISO 3166-1 alpha-2, or "" where Natural Earth writes -99. Raises FetchError on anything
+    else."""
+    code = text(properties, "iso_a2")
+    if code == "-99":
+        return ""
+    if len(code) != 2 or not code.isascii() or not code.isalpha() or not code.isupper():
+        raise FetchError(f"{url}: a place has the country code {code!r}: {properties!r}")
+    return code
 
 
 def place_row(url: str, feature: object) -> list:
@@ -76,7 +89,8 @@ def place_row(url: str, feature: object) -> list:
         raise FetchError(f"{url}: a place has no population field: {properties!r}")
     # Natural Earth writes an unknown population as -99; it is kept as 0 and sorts last.
     known = max(int(population), 0)
-    return [name, text(properties, "adm1name"), country, round(lat, 4), round(lon, 4), known]
+    region, code = text(properties, "adm1name"), country_code(url, properties)
+    return [name, region, country, round(lat, 4), round(lon, 4), known, code]
 
 
 def places_from(url: str, body: bytes) -> list[list]:

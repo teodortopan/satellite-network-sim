@@ -3,9 +3,9 @@
 # (graph.hpp) and the planner loop (engine.hpp) are pure and testable without a snapshot; the
 # program (run.hpp) feeds them the propagated steps.
 satsim_add_library(routing_app
-  SOURCES settings.cpp graph.cpp engine.cpp arguments.cpp run.cpp
+  SOURCES settings.cpp graph.cpp engine.cpp legs.cpp arguments.cpp run.cpp
   DEPS satsim::app_inputs satsim::app_common satsim::routing satsim::network satsim::topology
-    satsim::constellation satsim::ground satsim::orbit satsim::parallel satsim::time)
+    satsim::constellation satsim::ground satsim::orbit satsim::parallel satsim::time satsim::frames)
 # Headers are included as "routing/run.hpp".
 target_include_directories(satsim_routing_app PUBLIC "${PROJECT_SOURCE_DIR}/apps")
 target_link_libraries(satsim_routing_app PRIVATE satsim::core)

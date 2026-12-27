@@ -60,7 +60,12 @@ function manifestFor(files: Map<string, Uint8Array<ArrayBuffer>>, sizeOverride: 
       settings: { model: 'best-case', pattern: 'three', replan_s: 15, planner: 'start', backup: 'on', step_s: 1, plan_time_utc: '2026-11-18T21:15:00', roles: 'study' },
       strategies: ['lowest-delay'],
       window: { start_utc: '2026-11-18T21:30:30', duration_s: 60 },
-      arguments: ['{snapshot}', '{ground}', '{cities}', '{start_utc}', '{duration_s}', '{strategies}', '{drops}'],
+      arguments: ['{snapshot}', '{ground}', '{cities}', '{start_utc}', '{duration_s}', '{strategies}', '{drops}', '{legs}'],
+      customer: {
+        settings: { model: 'realistic', pattern: 'three', replan_s: 15, planner: 'start', backup: 'on', step_s: 1, plan_time_utc: '2026-11-18T21:15:00', roles: 'study', serving: 'highest-elevation' },
+        strategies: ['lowest-delay'],
+        arguments: ['{snapshot}', '{ground}', '{cities}', '{start_utc}', '{duration_s}', '{strategies}', '{drops}', '{legs}'],
+      },
     },
   };
 }

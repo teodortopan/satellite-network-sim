@@ -20,12 +20,13 @@ The files `python/export_dashboard.py` writes into `dashboard/public/data/` (spe
   - **Window time:** seconds from the window start, `manifest.settings.window_start_utc`.
     Position samples are on it. It runs from 0 to `manifest.settings.window_s`.
   - **Story time:** seconds from the start of that story's engine run, as the engine writes
-    them (`story-try.json`, `story-route.json` and every scenario of `story-failure.json`). Each of these gives
+    them (`story-try.json`, `story-customer.json`, `story-route.json` and every scenario of
+    `story-failure.json`). Each of these gives
     `run_start_s`, its run's start in window time, so **window time = `run_start_s` + story
     time**. `story-resilience.json` steps are single instants and give `t_s` directly in
     window time.
 
-  | Export | Window start (UTC) | `window_s` | Landing page and route story `run_start_s` | Failure story `run_start_s` | Resilience step `t_s` |
+  | Export | Window start (UTC) | `window_s` | Landing page, customer and route story `run_start_s` | Failure story `run_start_s` | Resilience step `t_s` |
   |---|---|---|---|---|---|
   | full | 2026-11-18T21:15:00 (the plan time) | 7200 | 0 | 930 | 300 (T0, 21:20:00) |
   | small | 2026-11-18T21:30:30 (the failure run's start) | 420 | 0 | 0 | 67 (T1, 21:31:37) |
@@ -115,11 +116,14 @@ The places a visitor of "Try it" can find by name: Natural Earth's populated pla
 simple; public domain), made by `python/fetch_places.py` into `data/ground/places/places.json`
 and copied unchanged (the data check compares the two byte for byte).
 
-`{"fields": ["name", "region", "country", "lat_deg", "lon_deg", "population"], "rows": [ ... ]}`,
-one row per place, largest population first (7,342 rows). The page refuses the file unless
-`fields` is exactly that list and every row has six items: `name` (a non-empty string),
-`region` (string, may be empty), `country` (string), `lat_deg` (number, -90 to 90), `lon_deg`
-(number, -180 to 180) and `population` (whole number, 0 or more).
+`{"fields": ["name", "region", "country", "lat_deg", "lon_deg", "population", "country_code"],
+"rows": [ ... ]}`, one row per place, largest population first (7,342 rows). The page refuses
+the file unless `fields` is exactly that list and every row has seven items: `name` (a
+non-empty string), `region` (string, may be empty), `country` (string), `lat_deg` (number, -90
+to 90), `lon_deg` (number, -180 to 180), `population` (whole number, 0 or more) and
+`country_code` (ISO 3166's two capital letters, or empty for the 12 places in Somaliland,
+Kosovo and Northern Cyprus, for which Natural Earth has none). A realistic run made in the page
+finds the place's exit point by that code.
 
 ## `links-<pattern>.json`
 
@@ -171,22 +175,34 @@ printed by the data check (median and largest; it fails above 1 km).
 | `shells` | array | One per shell, in `satellites.json` `shells` order, as the `constellation` summary prints it: `shell` (string), `inclination_deg` (the band's centre), `inclination_tolerance_deg` (half-width), `height_min_km`, `height_max_km` (the height band), `plane_gap_deg`, `min_plane_size` (integer; smaller groups are not planes), `satellites_in_bands` (integer), `satellites_in_planes` (integer), `planes` (integer), `plane_size_min` (integer), `plane_size_median` (number), `plane_size_max` (integer) |
 | `patterns` | array | One per pattern, `plus-grid`, `three`, `six`: `pattern`, `links` (integer, from the `topology` summary), `by_kind` (object: `in_plane`, `cross_plane`, `second_cross_plane` to integer), `file` (`links-<pattern>.json`) |
 
-## `story-try.json` and `story-route.json` (spec 4.6)
+## `story-try.json`, `story-customer.json` and `story-route.json` (spec 4.6)
 
-Two saved `routing` runs. `story-try.json` is the landing page's: the first study pair (New
+Three saved `routing` runs. `story-try.json` is the landing page's: the first study pair (New
 York and London), both directions in the same file, for the window's first 600 s (420 in the
-small export), with the settings of every run made in the page. `story-route.json` is the
+small export), with the settings of every run made in the page. `story-customer.json` is what
+a customer of the network gets: the same start, length and settings, but the realistic model
+(the dish follows its highest satellite, `--serving highest-elevation`; the traffic comes down
+at a gateway and joins the internet at the sender's home PoP) and `lowest-delay` alone, for New
+York to London, London to New York and Reykjavik to London, in the same shape as
+`story-try.json`. `story-route.json` is the
 route story's: it holds the settings, and names one file per direction with that direction's
 data, `story-route-<n>.json`.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `sources` | object | `routes`, `drops`, `summary`: the engine files |
-| `settings` | object | `model` (`best-case`), `pattern` (`three`), `replan_s` (15), `planner`, `backup` (`on`), `step_s` (1), `start_utc`, `duration_s`, `strategies` (array of string). Landing page: `planner` `whole-interval` (it uses only links predicted to stay up until the next re-plan), 600 s (420 small), the engine block's strategies. Route story: `planner` `start` (it looks only at the moment of the re-plan), 7200 s (420 small), those and `longest-lived` |
+| `sources` | object | `routes`, `drops`, `summary`, and `legs` where the file has legs: the engine files |
+| `settings` | object | `model` (`best-case`; `story-customer.json`: `realistic`), `pattern` (`three`), `replan_s` (15), `planner`, `backup` (`on`), `step_s` (1), `start_utc`, `duration_s`, `strategies` (array of string). Landing page: `planner` `whole-interval` (it uses only links predicted to stay up until the next re-plan), 600 s (420 small), the engine block's strategies. Customer: the landing page's, but `lowest-delay` only. Route story: `planner` `start` (it looks only at the moment of the re-plan), 7200 s (420 small), those and `longest-lived` |
 | `run_start_s` | number | The run's start in window time (0 in both exports) |
-| `directions` | array | One per direction (each pair both ways). `story-try.json`: a direction, below. `story-route.json`: `from`, `to` (`site:city`) and `file` (`story-route-<n>.json`), the file whose whole content is that direction |
+| `directions` | array | One per direction (each pair both ways; the customer's three). `story-try.json` and `story-customer.json`: a direction, below. `story-route.json`: `from`, `to` (`site:city`) and `file` (`story-route-<n>.json`), the file whose whole content is that direction |
 
-A direction is `from`, `to` (`site:city`) and `strategies` (object keyed by strategy name).
+A direction:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `from`, `to` | `site:city` | The two places |
+| `straight` | object or null | The great circle between the two places, from the legs CSV: `km` its length, `light_ms` light over it in a vacuum, `cable_ms` light in a cable over it (the run's fibre factor, 1.98 times light's time). `null` in `story-route-<n>.json`, which has no legs, and in a direction that never has a route |
+| `exit` | `site:pop` or null | The sender's home PoP, where its traffic joins the internet (the routes CSV's `home_pop`). `null` in the best case |
+| `strategies` | object | Keyed by strategy name |
 
 Per strategy:
 
@@ -194,8 +210,28 @@ Per strategy:
 |---|---|---|
 | `intervals` | array of `[first_s, last_s, route, gateway]` | **(computed)** Each run of consecutive steps that are `ok` with the same route and gateway: its first and last step (both included, integers), the route, and the gateway (`site:gateway`, or `null` in the best case). The state at clock time `t` is the state of step `floor(t)`; a step in no interval has no route |
 | `delay_ms` | array of number or null | The delay at every step, `steps` long (index = step = seconds from the start); `null` where the step has no route |
+| `legs` | object or null | The parts of the path at every step, below. `null` where the file leaves them out: every strategy but `lowest-delay` in `story-try.json`, and all of `story-route-<n>.json` (to keep the files small). The field is always there |
 | `drops` | array of `[start_s, length_s, cause, element]` | Every drop event of the drops CSV: start **(computed from its UTC)**, length, cause (`ground_link_lost`, `serving_left_view`, `laser_link_down`, `no_path`, ...), and what caused it: `["satellite", sat]`, `["link", sat, sat, reason]`, `[site_kind, site]` (`city` or `gateway`), or `null` |
 | `summary` | object | From the `routing` summary: `ok_steps`, `steps` (integers), `delay_median_ms` (number as printed, 3 decimals; `null` with no delay), `bad_changes`, `increases`, `breaks`, `recoveries`, `drop_events` (integers), `no_route_s` (object: cause to seconds), and **(computed)** `changes` (= `bad_changes + increases`, every route change) and `no_route_total_s` (the sum of `no_route_s`) |
+
+`legs`, from the legs CSV (`routing --legs-out`): twelve fields, each an array like `delay_ms`,
+one number per step and `null` at exactly the steps without a route.
+
+| Field | Meaning |
+|---|---|
+| `up_km`, `up_ms` | From the sender's dish to the first satellite |
+| `lasers_km`, `lasers_ms` | Over all laser links together; 0 when the path has one satellite |
+| `down_km`, `down_ms` | From the last satellite to the receiving dish, or in the realistic model to the gateway |
+| `cable_to_exit_km`, `cable_to_exit_ms` | From the gateway to the sender's home PoP, by cable. The field itself is `null` in the best case |
+| `cable_from_exit_km`, `cable_from_exit_ms` | From the home PoP to the destination city, by cable. The field itself is `null` in the best case |
+| `first_height_km`, `last_height_km` | Height of the first and the last satellite above the WGS-84 ellipsoid |
+
+A dish-to-satellite or laser length is the straight line between the two at that step, and its
+time is light's in a vacuum plus the run's hop delay (once up, once per laser link, once down;
+0 in every exported run). A cable's length is the great circle between its two ends on a sphere
+of the Earth's mean radius, and its time is light's in a vacuum times 1.98. The `_ms` fields of a
+step add up to its `delay_ms` within 1e-9 ms: the routing program checks it, and so does the
+data check.
 
 ## `story-failure.json` (spec 4.5)
 
@@ -215,6 +251,7 @@ Per scenario:
 | `start_utc`, `duration_s` | string, integer | The run's start and length (367 s) |
 | `run_start_s` | integer | The run's start in window time (930 full, 0 small) |
 | `failure_s` | number | The failure instant t_f, seconds from the run's start (67) |
+| `before` | object | The path in the last whole second before the failure, on the `baseline` lane: `at_s` (integer, seconds from the run's start: 66), `one_way_ms` (its delay) and `legs`, the twelve fields of [`legs`](#story-tryjson-story-customerjson-and-story-routejson-spec-46) above as single numbers (all of them set: the model is realistic). They come from a `routing` run with this story's settings and start (`sources.before_routes`, `before_legs`, `before_summary`), whose route, gateway, home PoP and delay at that second are the failures program's baseline: the export refuses anything else and the data check compares them again. `one_way_ms` can differ from the `one_way_ms` of the baseline interval that holds `at_s`, which is the delay at that interval's start |
 | `failed` | object | What the failure file fails: `satellites` (array of `sat`), `links` (array of `[sat, sat]`), `gateways` (array of `site:gateway`) |
 | `home_pop` | `site:pop` | The sender's home PoP |
 | `lanes` | object | Keyed `baseline` (no failure), `reference` (a planner that knows everything), `planner`, `local-repair`, `flooding`: each an array of intervals from the events CSV, in time order, tiling the run |
@@ -317,7 +354,8 @@ The data check verifies every one byte for byte with its original. The manifest'
 | `settings` | object | The landing page's: `model` (`best-case`), `pattern` (`three`), `replan_s` (15), `planner` (`whole-interval`), `backup` (`on`), `step_s` (1), `plan_time_utc` (the plan time), `roles` (`study`) |
 | `strategies` | array of string | The strategies of a run between two chosen points: `lowest-delay`, `keep-until-broken`, `threshold:2ms` (longest-lived needs the most memory and time) |
 | `window` | object | `start_utc`, `duration_s`: a run must lie inside it; the position window (`settings.window_start_utc`, `settings.window_s`) |
-| `arguments` | array of string | The landing page's `routing` arguments, with `{snapshot}`, `{ground}`, `{cities}` (a one-pair cities file), `{start_utc}`, `{duration_s}`, `{strategies}` (comma-separated) and `{drops}` (the drops CSV's path) in place of what a run chooses; `--out -` sends the routes CSV to the program's counted output |
+| `arguments` | array of string | The landing page's `routing` arguments, with `{snapshot}`, `{ground}`, `{cities}` (a one-pair cities file), `{start_utc}`, `{duration_s}`, `{strategies}` (comma-separated), `{drops}` and `{legs}` (the drops and legs CSVs' paths) in place of what a run chooses; `--out -` sends the routes CSV to the program's counted output |
+| `customer` | object | The same for a run in the realistic model, what a customer gets: `settings` (as above, with `model` `realistic` and `serving`, the rule by which the dish picks its satellite: `highest-elevation`), `strategies` (`lowest-delay`) and `arguments` |
 
 The program reads its arguments from `callMain` and writes `/run/routes.csv` (counting its
 lines into `Module.onRoutesLine`, for progress; the page also reads the file while the program
@@ -332,6 +370,16 @@ module and the inputs; the worker imports the program from a `blob:` URL, so the
 from any directory (a GitHub Pages sub-path included). A run covers the window's start to at
 most 600 s later, with `strategies`. While it goes on the worker hands over the routes CSV
 of the whole steps done so far, first after the first re-plan interval and then every half
-second; `partialDirections` (`src/engine/from-csv.ts`) turns it into the same shape, cut before
+second, with the legs CSV so far (a step's legs are written before its routes);
+`partialDirections` (`src/engine/from-csv.ts`) turns them into the same shape, cut before
 a connection's break that has not ended, without what broke (only the drops CSV says) and
 without the summary.
+
+A run in the realistic model (`model: 'realistic'`) uses the `customer` part. Its cities file
+gives each place its country code (`places.json`) and no region or city of SpaceX's address
+list, so the program takes as the place's home PoP the one of its country's PoPs nearest to it.
+That can be another PoP than a saved city's, which the program finds by the city's name first.
+Both directions run, so both places need one. A place without a country code, or whose country
+has no address in the list, has no exit point: the run is refused with a message that names the
+place (`EngineFailure`, kind `no-service`), before the program starts where the list alone shows
+it, and otherwise from the program's own `home PoPs` lines.

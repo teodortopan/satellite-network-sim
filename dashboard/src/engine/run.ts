@@ -1,10 +1,10 @@
 // One run of the routing program in WebAssembly (apps/routing_wasm) between two points, with
-// the route story's settings (the manifest's engine block). No DOM and no fetch: the caller
+// the settings of the manifest's engine block. No DOM and no fetch: the caller
 // passes the module factory and every file as bytes, so a page, a Web Worker and Node (the
 // engine check, scripts/check-engine.ts) all run it the same way. Every run gets a fresh
 // module instance, so nothing of one run leaks into the next.
 
-import type { EngineManifest, Placeholder } from './settings';
+import { runBlock, type EngineManifest, type EngineModel, type Placeholder } from './settings';
 
 /** A point to route between: a saved city, or one chosen on the globe. */
 export interface EnginePoint {
@@ -15,6 +15,8 @@ export interface EnginePoint {
   country?: string;
   region?: string;
   geofeed_city?: string;
+  /** ISO 3166, two letters (places.json). A realistic run needs it, and uses only it. */
+  country_code?: string;
 }
 
 /** The part of Emscripten's module the run uses. */
@@ -56,21 +58,25 @@ export interface EngineRequest {
   /** YYYY-MM-DDTHH:MM:SS, UTC. */
   start_utc: string;
   duration_s: number;
-  /** Default: engine.strategies. */
+  /** Default: best-case. */
+  model?: EngineModel;
+  /** Default: the strategies of the engine block's part for `model`. */
   strategies?: readonly string[];
   /** After each completed time step (0 when the program starts stepping). */
   onProgress?: (stepsDone: number, stepsTotal: number) => void;
   /**
    * The routes CSV as far as it is written, whole time steps only, header included: first
    * after the first re-plan interval, then every ROWS_EVERY_MS. The end of the run brings the
-   * rest with the result; until then the program's own checks have not run.
+   * rest with the result; until then the program's own checks have not run. The legs CSV comes
+   * with it, holding at least the legs of every route in the routes CSV.
    */
-  onRows?: (routesCsv: string, steps: number) => void;
+  onRows?: (routesCsv: string, steps: number, legsCsv: string) => void;
 }
 
 export interface EngineResult {
   routesCsv: string;
   dropsCsv: string;
+  legsCsv: string;
   summary: string;
   exitCode: number;
   stderr: string;
@@ -90,11 +96,26 @@ export class EngineRequestError extends Error {
   }
 }
 
+/**
+ * A realistic run from a place where a customer's traffic has no way out: no address of its
+ * country is in SpaceX's list, so there is no exit point to send it to.
+ */
+export class EngineNoServiceError extends Error {
+  constructor(problem: string) {
+    super(problem);
+    this.name = 'EngineNoServiceError';
+  }
+}
+
 const ROOT = '/data';
 const RUN = '/run';
 const MAX_NAME_LENGTH = 48;
 /** How often a run hands over the rows written so far. */
 const ROWS_EVERY_MS = 500;
+/** SpaceX's list of customer addresses: address block, country, region, city, postcode. */
+const GEOFEED = 'starlink_geofeed.csv';
+/** What a cities file says where a place has no region or city of that list (it has no ZZ). */
+const NOWHERE = 'ZZ';
 const UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
 
 /**
@@ -128,17 +149,18 @@ function checkPoint(p: EnginePoint, which: string): void {
 
 /**
  * The cities file of one pair, in the shape python/run_phase4.py write_pair_cities writes:
- * the two cities and the pair from-to with role study.
+ * the two cities and the pair from-to with role study. For a realistic run a place has its
+ * country code and nothing more, so its exit point is the one of its country nearest to it.
  */
-export function citiesFile(from: EnginePoint, to: EnginePoint): string {
+export function citiesFile(from: EnginePoint, to: EnginePoint, model: EngineModel = 'best-case'): string {
   checkPoint(from, 'from');
   checkPoint(to, 'to');
   const names = pointNames(from, to);
   const city = (p: EnginePoint, name: string): Record<string, unknown> => ({
     name,
-    country: p.country ?? 'ZZ',
-    region: p.region ?? 'ZZ',
-    geofeed_city: p.geofeed_city ?? name,
+    ...(model === 'realistic'
+      ? { country: p.country_code ?? '', region: NOWHERE, geofeed_city: NOWHERE }
+      : { country: p.country ?? NOWHERE, region: p.region ?? NOWHERE, geofeed_city: p.geofeed_city ?? name }),
     lat: p.lat_deg,
     lon: p.lon_deg,
   });
@@ -148,6 +170,33 @@ export function citiesFile(from: EnginePoint, to: EnginePoint): string {
     pairs: [{ from: names.from, to: names.to, role: 'study', why: 'chosen on the dashboard' }],
   };
   return `${JSON.stringify(content, null, 1)}\n`;
+}
+
+/**
+ * Refuses a realistic run before it starts when a place has no country code or its country no
+ * address in SpaceX's list. The program has the last word (`refusePlacesWithoutExit`): an
+ * address counts only if the list of exit points knows its block.
+ */
+function refusePlacesWithoutCountry(points: readonly EnginePoint[], geofeed: Uint8Array | undefined): void {
+  const listed = geofeed === undefined ? null : new Set(new TextDecoder().decode(geofeed).split('\n').map((line) => line.split(',')[1]));
+  for (const p of points) {
+    const code = p.country_code ?? '';
+    if (code === '') throw new EngineNoServiceError(`${p.name}: no country code is known for this place, so its Starlink exit point cannot be found`);
+    if (!/^[A-Z]{2}$/.test(code)) throw new EngineRequestError(`${p.name}: country code "${code}" is not two capital letters`);
+    if (listed !== null && !listed.has(code)) throw new EngineNoServiceError(noAddress(p));
+  }
+}
+
+function noAddress(p: EnginePoint): string {
+  return `${p.name}: Starlink's address list has no address for its country (${p.country_code ?? ''}), so a customer there has no exit point`;
+}
+
+/** Refuses a finished realistic run in which the program found no home PoP for a place. */
+function refusePlacesWithoutExit(summary: string, points: readonly (readonly [EnginePoint, string])[]): void {
+  const lines = new Set(summary.split('\n'));
+  for (const [p, name] of points) {
+    if (lines.has(`    ${name}: none, level none`)) throw new EngineNoServiceError(noAddress(p));
+  }
 }
 
 /** Seconds since 1970 of YYYY-MM-DDTHH:MM:SS (UTC), or null if it is not that form. */
@@ -186,15 +235,17 @@ export interface RunPaths {
   ground: string;
   cities: string;
   drops: string;
+  legs: string;
 }
 
-/** engine.arguments with every placeholder filled in. */
+/** The engine block's arguments for `model` with every placeholder filled in. */
 export function engineArguments(
   engine: EngineManifest,
   paths: RunPaths,
   start_utc: string,
   duration_s: number,
   strategies: readonly string[],
+  model: EngineModel = 'best-case',
 ): string[] {
   if (strategies.length === 0) throw new EngineRequestError('no strategies');
   for (const s of strategies) {
@@ -208,8 +259,9 @@ export function engineArguments(
     '{duration_s}': String(duration_s),
     '{strategies}': strategies.join(','),
     '{drops}': paths.drops,
+    '{legs}': paths.legs,
   };
-  return engine.arguments.map((a) => (Object.hasOwn(values, a) ? values[a as Placeholder] : a));
+  return runBlock(engine, model).arguments.map((a) => (Object.hasOwn(values, a) ? values[a as Placeholder] : a));
 }
 
 function baseName(path: string): string {
@@ -241,20 +293,25 @@ function firstLines(text: string, lines: number): string | null {
   return text.slice(0, at + 1);
 }
 
-/** Runs the routing program once; throws EngineRequestError before starting on a bad request. */
+/**
+ * Runs the routing program once; throws EngineRequestError before starting on a bad request,
+ * and EngineNoServiceError when a place of a realistic run has no exit point.
+ */
 export async function runEngine(request: EngineRequest): Promise<EngineResult> {
-  const { engine } = request;
-  const strategies = request.strategies ?? engine.strategies;
+  const { engine, model = 'best-case' } = request;
+  const { settings, strategies: usual } = runBlock(engine, model);
+  const strategies = request.strategies ?? usual;
   const stepsTotal = stepsOf(engine, request.start_utc, request.duration_s);
-  const citiesJson = citiesFile(request.from, request.to);
+  const citiesJson = citiesFile(request.from, request.to, model);
   const names = pointNames(request.from, request.to);
   const paths: RunPaths = {
     snapshot: `${ROOT}/snapshot`,
     ground: `${ROOT}/ground`,
     cities: `${ROOT}/cities.json`,
     drops: `${RUN}/drops.csv`,
+    legs: `${RUN}/legs.csv`,
   };
-  const args = engineArguments(engine, paths, request.start_utc, request.duration_s, strategies);
+  const args = engineArguments(engine, paths, request.start_utc, request.duration_s, strategies, model);
   const inputs: [string, Uint8Array][] = [];
   for (const [dir, list] of [
     [paths.snapshot, engine.snapshot],
@@ -265,6 +322,11 @@ export async function runEngine(request: EngineRequest): Promise<EngineResult> {
       if (bytes === undefined) throw new EngineRequestError(`the input ${path} was not given`);
       inputs.push([`${dir}/${baseName(path)}`, bytes]);
     }
+  }
+
+  if (model === 'realistic') {
+    const geofeed = engine.ground.find((path) => baseName(path) === GEOFEED);
+    refusePlacesWithoutCountry([request.from, request.to], geofeed === undefined ? undefined : request.files.get(geofeed));
   }
 
   // Rows of the routes CSV: a header, then per step one per direction (both) and strategy.
@@ -279,11 +341,11 @@ export async function runEngine(request: EngineRequest): Promise<EngineResult> {
       if (done === firstSteps || performance.now() >= rowsAt) handOver();
     }
   };
-  const firstSteps = Math.ceil(engine.settings.replan_s / engine.settings.step_s);
+  const firstSteps = Math.ceil(settings.replan_s / settings.step_s);
   let handed = 0;
   /** The program's output file is in its in-memory file system, readable while it runs; the
    * last few kilobytes can still be in the program's own buffer, so whole steps are counted
-   * in what the file holds. */
+   * in what the file holds. The legs of a step are in their file before its routes are written. */
   const handOver = (): void => {
     if (request.onRows === undefined) return;
     const text = fs.readFile(`${RUN}/routes.csv`, { encoding: 'utf8' });
@@ -292,7 +354,8 @@ export async function runEngine(request: EngineRequest): Promise<EngineResult> {
     const steps = Math.floor(Math.max(newlines - 1, 0) / rowsPerStep);
     if (steps > handed) {
       handed = steps;
-      request.onRows(firstLines(text, 1 + steps * rowsPerStep) ?? '', steps);
+      const legs = fs.readFile(paths.legs, { encoding: 'utf8' });
+      request.onRows(firstLines(text, 1 + steps * rowsPerStep) ?? '', steps, legs);
     }
     rowsAt = performance.now() + ROWS_EVERY_MS;
   };
@@ -308,10 +371,18 @@ export async function runEngine(request: EngineRequest): Promise<EngineResult> {
   const exitCode = module.callMain(args);
   const read = (path: string): string => (fs.analyzePath(path).exists ? fs.readFile(path, { encoding: 'utf8' }) : '');
   const messages = read(`${RUN}/messages.txt`);
+  const summary = read(`${RUN}/summary.txt`);
+  if (model === 'realistic' && exitCode === 0) {
+    refusePlacesWithoutExit(summary, [
+      [request.from, names.from],
+      [request.to, names.to],
+    ]);
+  }
   return {
     routesCsv: read(`${RUN}/routes.csv`),
     dropsCsv: read(paths.drops),
-    summary: read(`${RUN}/summary.txt`),
+    legsCsv: read(paths.legs),
+    summary,
     exitCode,
     stderr: messages + log.map((line) => `${line}\n`).join(''),
     names,

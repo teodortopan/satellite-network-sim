@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <string>
@@ -116,6 +117,8 @@ TEST(RoutingArgumentsTest, EveryOption) {
                                         "forward",
                                         "--drops-out",
                                         "drops.csv",
+                                        "--legs-out",
+                                        "legs.csv",
                                         "--links-out",
                                         "links.csv",
                                         "--links-file",
@@ -143,6 +146,7 @@ TEST(RoutingArgumentsTest, EveryOption) {
   EXPECT_EQ(o.hop_delay_s, 1.012 / 1000.0);
   EXPECT_FALSE(o.both_directions);
   EXPECT_EQ(o.drops_out, "drops.csv");
+  EXPECT_EQ(o.legs_out, "legs.csv");
   EXPECT_EQ(o.links_out, "links.csv");
   EXPECT_EQ(o.links_file, "in.csv");
   EXPECT_EQ(o.max_lasers, 4U);
@@ -234,6 +238,8 @@ TEST(RoutingArgumentsTest, Rejections) {
             std::string::npos);
   EXPECT_NE(error_of(parse_with({"--drops-out", "-"})).find("--drops-out"), std::string::npos);
   EXPECT_NE(error_of(parse_with({"--drops-out", ""})), "");
+  EXPECT_NE(error_of(parse_with({"--legs-out", "-"})).find("--legs-out"), std::string::npos);
+  EXPECT_NE(error_of(parse_with({"--legs-out", ""})).find("--legs-out"), std::string::npos);
   EXPECT_NE(error_of(parse_with({"--links-out", ""})).find("--links-out"), std::string::npos);
   // The shared options are refused as in the topology program.
   EXPECT_NE(error_of(parse_replacing("--step-s", "0")).find("--step-s"), std::string::npos);
@@ -242,6 +248,16 @@ TEST(RoutingArgumentsTest, Rejections) {
   EXPECT_NE(error_of(parse_with({"--min-elevation-deg", "40", "--max-ground-range-km", "1000"}))
                 .find("cannot be combined"),
             std::string::npos);
+}
+
+// --legs-out belongs to the routing program alone: it is off by default, in the help, and not
+// among the options the failures program takes over, which would accept it and write nothing.
+TEST(RoutingArgumentsTest, LegsOutIsOnlyTheRoutingPrograms) {
+  EXPECT_FALSE(options_of(parse_arguments(kRequired)).legs_out.has_value());
+  EXPECT_NE(satsim::routing_app::usage().find("--legs-out <path>"), std::string_view::npos);
+  const std::vector<std::string_view> shared = satsim::routing_app::routing_option_names();
+  EXPECT_EQ(std::count(shared.begin(), shared.end(), "--legs-out"), 0);
+  EXPECT_EQ(std::count(shared.begin(), shared.end(), "--drops-out"), 1);
 }
 
 // --plan-time is the shared option (its rejections are the topology program's tests).

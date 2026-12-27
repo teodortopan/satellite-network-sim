@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Check, DataError } from '../../data/check';
 import { parseDirectionFile, parseRouteIndex, parseRouteStory } from './data';
-import { SITES, storyJson } from './fixture';
+import { customerJson, legsJson, SITES, storyJson } from './fixture';
 
 const parse = (value: unknown): ReturnType<typeof parseRouteStory> =>
   parseRouteStory(value, new Check('story-route.json'), 4, SITES, 420);
@@ -28,6 +28,50 @@ describe('story-route.json checks', () => {
     expect(r?.drops[0]).toEqual({ start_s: 10, length_s: 5, cause: 'ground_link_lost', element: { kind: 'satellite', sat: 2 } });
     expect(r?.summary?.changes).toBe(1);
     expect(r?.delay_ms[12]).toBeNull();
+  });
+
+  it('read the legs, the straight line and the exit', () => {
+    const best = parse(storyJson()).directions[0];
+    expect(best?.straight).toEqual({ km: 5570, light_ms: 18.58, cable_ms: 36.79 });
+    expect(best?.exit).toBeNull();
+    expect(best?.strategies['lowest-delay']?.legs).toEqual(legsJson());
+    const customer = parse(customerJson()).directions[0];
+    expect(customer?.exit).toBe(3);
+    const legs = customer?.strategies['lowest-delay']?.legs;
+    expect(legs?.cable_to_exit_km?.[0]).toBe(650);
+    expect(legs?.cable_from_exit_ms?.[12]).toBeNull();
+    expect(legs?.cable_from_exit_ms?.[20]).toBe(0.1);
+  });
+
+  it('read a run without legs, but not one that does not say so', () => {
+    const story = storyJson();
+    run(story).legs = null;
+    expect(parse(story).directions[0]?.strategies['lowest-delay']?.legs).toBeNull();
+    delete run(story).legs;
+    expect(problem(story)).toBe('directions[0].strategies.lowest-delay.legs is missing');
+  });
+
+  it('refuse legs that do not fit the steps, the routes or the exit', () => {
+    const legs = (s: Record<string, unknown>): Record<string, unknown[]> => run(s).legs as Record<string, unknown[]>;
+    const at = 'directions[0].strategies.lowest-delay.legs';
+    const short = storyJson();
+    legs(short).down_ms?.pop();
+    expect(problem(short)).toBe(`${at}.down_ms should have 21 items but has 20`);
+    const hole = storyJson();
+    (legs(hole).up_km as unknown[])[3] = null;
+    expect(problem(hole)).toBe(`${at}.up_km[3] is null at a step with a route`);
+    const extra = storyJson();
+    (legs(extra).last_height_km as unknown[])[12] = 470;
+    expect(problem(extra)).toBe(`${at}.last_height_km[12] should be null at a step without a route`);
+    const cable = storyJson();
+    legs(cable).cable_to_exit_ms = legs(cable).up_ms as unknown[];
+    expect(problem(cable)).toBe(`${at}.cable_to_exit_ms should be null in a direction without an exit`);
+    const none = customerJson();
+    (run(none).legs as Record<string, unknown>).cable_from_exit_km = null;
+    expect(problem(none)).toBe(`${at}.cable_from_exit_km should be a list`);
+    const exit = customerJson();
+    ((exit.directions as Record<string, unknown>[])[0] as Record<string, unknown>).exit = 2;
+    expect(problem(exit)).toBe('directions[0].exit is site 2, a gateway, not a pop');
   });
 
   it('refuse a missing field', () => {

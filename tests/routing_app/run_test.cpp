@@ -30,6 +30,7 @@
 #include "fixture.hpp"
 #include "routing/arguments.hpp"
 #include "routing/engine.hpp"
+#include "routing/legs.hpp"
 #include "routing/settings.hpp"
 #include "satsim/ground/distance.hpp"
 #include "satsim/routing/strategy.hpp"
@@ -236,6 +237,112 @@ TEST(RoutingRunTest, AnyNumberOfThreadsGivesTheSameBytes) {
   EXPECT_EQ(parse_csv(routes).size(), 1U + kSteps * run.directions.size() * 4U);
 }
 
+// The legs CSV of `run` against its routes CSV: one row per ok row, in order, with its keys; the
+// legs add up to one_way_ms; `hop_ms` is once in up and down and once per laser link; cables only
+// in the realistic model. The routes CSV and the summary are those of the run without legs, byte
+// for byte, and the legs are the same with any number of threads. Returns the ok rows.
+std::size_t expect_legs_of(app::PreparedRun run, double hop_ms) {
+  run.options.hop_delay_s = hop_ms / 1000.0;
+  const Written without = write(run);
+  std::string first;
+  for (const std::size_t threads : {1U, 4U}) {
+    run.options.threads = threads;
+    std::ostringstream csv;
+    std::ostringstream legs;
+    const app::RunOutcome outcome = app::write_routes(run, csv, {}, &legs);
+    EXPECT_FALSE(outcome.error.has_value()) << outcome.error.value_or("");
+    EXPECT_TRUE(outcome.statistics.passed());
+    EXPECT_EQ(outcome.statistics.legs_not_adding_up, 0U);
+    EXPECT_TRUE(csv.str() == without.csv) << threads << " threads";
+    std::ostringstream summary;
+    std::ostringstream plain;
+    app::write_summary(run, outcome.statistics, summary);
+    app::write_summary(run, without.outcome.statistics, plain);
+    EXPECT_EQ(summary.str(), plain.str());
+    if (threads == 1) {
+      first = legs.str();
+    }
+    EXPECT_TRUE(legs.str() == first) << threads << " threads";
+  }
+  const bool realistic = run.options.model == app::EndpointModel::kRealistic;
+  const Rows routes = parse_csv(without.csv);
+  const Rows legs = parse_csv(first);
+  const auto lc = [](std::string_view name) { return col(app::kLegsColumns, name); };
+  constexpr double kMsPerKm = 1000.0 / 299'792.458;
+  std::size_t k = 0;
+  for (const auto& route : routes) {
+    if (route[rc("status")] != "ok") {
+      continue;  // The header too.
+    }
+    if (++k >= legs.size()) {
+      break;
+    }
+    const std::vector<std::string>& leg = legs[k];
+    for (const std::string_view key : {"utc", "from", "to", "model", "strategy"}) {
+      EXPECT_EQ(leg[lc(key)], route[rc(key)]) << "row " << k;
+    }
+    const auto value = [&](std::string_view name) { return number(leg[lc(name)]); };
+    const double hops = number(route[rc("laser_hops")]);
+    EXPECT_NEAR(value("up_ms"), value("up_km") * kMsPerKm + hop_ms, 1e-9);
+    EXPECT_NEAR(value("lasers_ms"), value("lasers_km") * kMsPerKm + hops * hop_ms, 1e-9);
+    EXPECT_NEAR(value("down_ms"), value("down_km") * kMsPerKm + hop_ms, 1e-9);
+    EXPECT_EQ(hops == 0.0, value("lasers_km") == 0.0);
+    double sum = value("up_ms") + value("lasers_ms") + value("down_ms");
+    for (const std::string_view cable : {"cable_to_exit", "cable_from_exit"}) {
+      const std::string km = leg[lc(std::string(cable) + "_km")];
+      const std::string ms = leg[lc(std::string(cable) + "_ms")];
+      EXPECT_EQ(km.empty(), !realistic);
+      EXPECT_EQ(ms.empty(), !realistic);
+      if (realistic) {
+        EXPECT_NEAR(number(ms), number(km) * run.options.fibre_factor * kMsPerKm, 1e-9);
+        sum += number(ms);
+      }
+    }
+    EXPECT_NEAR(sum, number(route[rc("one_way_ms")]), 1e-9);
+    EXPECT_NEAR(value("straight_light_ms"), value("straight_km") * kMsPerKm, 1e-9);
+    EXPECT_NEAR(value("straight_cable_ms"),
+                value("straight_km") * run.options.fibre_factor * kMsPerKm, 1e-9);
+    // The fixture's shell: mean height 467.5 to 471 km, geodetic heights within 30 km of it.
+    EXPECT_NEAR(value("first_height_km"), 469.0, 30.0);
+    EXPECT_NEAR(value("last_height_km"), 469.0, 30.0);
+  }
+  EXPECT_EQ(k + 1, legs.size());
+  return k;
+}
+
+// The legs in both models, with a hop delay, with drops and a route held between plans.
+void LegsAddUpAndLeaveTheOtherOutputsAlone() {
+  app::PreparedRun run = routing_run();
+  run.options.strategies = strategies({"lowest-delay", "keep-until-broken"});
+  run.options.replan_ns = 30 * kNs;
+  for (const auto model : {app::EndpointModel::kRealistic, app::EndpointModel::kBestCase}) {
+    SCOPED_TRACE(std::string(satsim::app::name_of(model)));
+    run.options.model = model;
+    EXPECT_GT(expect_legs_of(run, 1.012), 0U);
+  }
+}
+
+// Legs that do not add up fail the run, and only a run that writes them: every delay is moved by
+// 1e-8 ms (3 mm of path) through the test seam, which no other check sees.
+void LegsThatDoNotAddUpFailTheRun() {
+  const app::PreparedRun& run = routing_run();
+  const app::RunHooks hooks{.after_links = {},
+                            .before_checks = [](app::RouteRow& r) { r.delay_s += 1e-11; }};
+  EXPECT_TRUE(write(run, hooks).outcome.statistics.passed());
+  std::ostringstream csv;
+  std::ostringstream legs;
+  const app::RunOutcome outcome = app::write_routes(run, csv, hooks, &legs);
+  EXPECT_EQ(outcome.statistics.routes.total(), 0U);
+  EXPECT_EQ(outcome.statistics.physical.total(), 0U);
+  EXPECT_EQ(outcome.statistics.legs_not_adding_up, parse_csv(legs.str()).size() - 1);
+  EXPECT_FALSE(outcome.statistics.passed());
+  std::ostringstream summary;
+  app::write_summary(run, outcome.statistics, summary);
+  EXPECT_NE(summary.str().find("routes whose legs do not add up to their delay (must be 0): "),
+            std::string::npos);
+  EXPECT_NE(summary.str().find("checks: FAILED"), std::string::npos);
+}
+
 // The end node's edge from each gateway is the fibre from the gateway to the sender's home PoP
 // plus the fibre from the PoP to the destination; a sender without a PoP has none.
 void EndDelaysAreTheFibreThroughTheHomePop() {
@@ -365,6 +472,23 @@ TEST(RoutingRunTest, ExitStatusAndOutputFiles) {
   EXPECT_FALSE(parse_csv(read_file(drops)).empty());
   EXPECT_TRUE(fs::exists(links));
 
+  // --legs-out: its file is written, the other two are as before; legs that do not add up exit 1.
+  const std::string routes_before = read_file(routes);
+  const std::string drops_before = read_file(drops);
+  std::vector<std::string> with_legs = good;
+  with_legs.emplace_back("--legs-out");
+  with_legs.push_back((dir / "legs.csv").string());
+  EXPECT_EQ(run_main(with_legs, {}, &text), 0) << text;
+  EXPECT_GT(parse_csv(read_file(dir / "legs.csv")).size(), 1U);
+  EXPECT_TRUE(read_file(routes) == routes_before);
+  EXPECT_TRUE(read_file(drops) == drops_before);
+  const app::RunHooks moved{.after_links = {},
+                            .before_checks = [](app::RouteRow& r) { r.delay_s += 1e-11; }};
+  EXPECT_EQ(run_main(with_legs, moved, &text), 1);
+  EXPECT_NE(text.find("routes whose legs do not add up"), std::string::npos) << text;
+  with_legs.back() = "/nonexistent/legs.csv";
+  EXPECT_EQ(run_main(with_legs), 2);
+
   const app::RunHooks broken{.after_links = {},
                              .before_checks = [](app::RouteRow& r) { r.cause.reset(); }};
   EXPECT_EQ(run_main(good, broken, &text), 1);
@@ -480,6 +604,12 @@ TEST(RoutingRunTest, SettingsDropsEndDelaysForwardDirectionsAndAFailedCheck) {
   DropEventsAddUpToTheDroppedSteps();
   AFailedPhysicalCheckFailsTheRun();
   ForwardDirectionsOnlyAndTheSummary();
+}
+
+// The legs CSV on the same prepared run.
+TEST(RoutingRunTest, LegsAddUpToTheRoutesDelay) {
+  LegsAddUpAndLeaveTheOtherOutputsAlone();
+  LegsThatDoNotAddUpFailTheRun();
 }
 
 }  // namespace
