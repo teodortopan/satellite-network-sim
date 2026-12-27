@@ -252,11 +252,11 @@ std::optional<std::string> refused(const Options& options) {
   return std::nullopt;
 }
 
-FailureRunOrError prepare_failure_run(const Options& options) {
+FailureRunOrError prepare_failure_run(const Options& options, app::SharedInputs* shared) {
   if (auto error = check_reaction_times(options.times)) {
     return std::move(*error);
   }
-  routing_app::PreparedRunOrError prepared = routing_app::prepare_run(options.routing);
+  routing_app::PreparedRunOrError prepared = routing_app::prepare_run(options.routing, shared);
   if (auto* error = std::get_if<std::string>(&prepared)) {
     return std::move(*error);
   }
@@ -826,7 +826,7 @@ void write_failure_summary(const FailureRun& r, const FailureStatistics& stats, 
 }
 
 int run_main(std::span<const std::string_view> args, std::ostream& out, std::ostream& err,
-             const FailureHooks& hooks) {
+             const FailureHooks& hooks, app::SharedInputs* shared) {
   const ParsedArguments parsed = parse_arguments(args);
   if (parsed.help) {
     out << usage();
@@ -842,7 +842,7 @@ int run_main(std::span<const std::string_view> args, std::ostream& out, std::ost
     err << "failures: " << *refusal << '\n';
     return 2;
   }
-  FailureRunOrError prepared = prepare_failure_run(options);
+  FailureRunOrError prepared = prepare_failure_run(options, shared);
   if (const auto* error = std::get_if<std::string>(&prepared)) {
     err << "failures: " << *error << '\n';
     return 2;

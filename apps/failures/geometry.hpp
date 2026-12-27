@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -71,7 +72,8 @@ class Geometry {
 class SnapshotGeometry final : public Geometry {
  public:
   /// `inputs` must outlive the geometry, and so must `pool`, if given: it shares the work of
-  /// at() among its threads, with the same result. cache_steps >= 1 (raised to 1).
+  /// at() among its threads, with the same result. With inputs.shared_steps the positions and
+  /// ground links come from there, the same again. cache_steps >= 1 (raised to 1).
   SnapshotGeometry(const app::Inputs& inputs, const app::InputOptions& options,
                    parallel::Pool* pool = nullptr, std::size_t cache_steps = 4);
 
@@ -104,6 +106,8 @@ class SnapshotGeometry final : public Geometry {
   std::vector<ground::GroundSite> sites_;
   std::size_t city_count_;
   topology::GroundVisibility visibility_;
+  /// The numbers of the cities and the gateways in inputs_->shared_steps, if there is one.
+  std::array<std::size_t, 2> shared_site_lists_{};
   std::size_t cache_steps_;
   parallel::Pool* pool_;
   /// Most recently used last.

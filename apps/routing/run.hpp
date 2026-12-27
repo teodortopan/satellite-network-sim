@@ -123,8 +123,9 @@ struct RunHooks {
 /// Loads and checks everything (app::prepare_inputs, with the look-ahead the options need).
 /// Fails if an option is out of range (strategies empty, re-plan interval or slot not a
 /// positive multiple of the step, hop delay negative or not finite, everything prepare_inputs
-/// refuses).
-[[nodiscard]] PreparedRunOrError prepare_run(const Options& options);
+/// refuses). `shared` is handed on to app::prepare_inputs.
+[[nodiscard]] PreparedRunOrError prepare_run(const Options& options,
+                                             app::SharedInputs* shared = nullptr);
 
 /// --directions forward: keeps each pair's from-to (the even directions) and sets
 /// options.both_directions to false. prepare_run calls it; tests may call it on a run prepared

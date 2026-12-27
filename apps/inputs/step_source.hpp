@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -39,7 +40,8 @@ class StepSource {
  public:
   /// `inputs` must outlive the source. The run's start, step, limits and mask come from
   /// `options`. `pool`, if given, must outlive the source too; it shares each step's positions
-  /// and ground links among its threads, with the same result.
+  /// and ground links among its threads, with the same result. With inputs.shared_steps (and no
+  /// after_links) the positions and ground links come from there, the same again.
   StepSource(const Inputs& inputs, const InputOptions& options, std::size_t position_window,
              std::size_t full_window, AfterLinks after_links = {}, parallel::Pool* pool = nullptr);
 
@@ -95,6 +97,9 @@ class StepSource {
   std::size_t city_count_;
   topology::GroundVisibility visibility_;
   topology::LinkStateEvaluator link_states_;
+  /// The inputs' shared steps, or null; and the numbers of the cities and the gateways there.
+  SharedSteps* shared_ = nullptr;
+  std::array<std::size_t, 2> shared_site_lists_{};
   std::int64_t index_ = -1;
   /// positions_[k]: step index_ + k.
   std::vector<topology::StepPositions> positions_;
