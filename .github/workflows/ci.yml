@@ -66,6 +66,12 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-asan-${{ matrix.compiler }}-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-asan-${{ matrix.compiler }}-${{ hashFiles('docker/Dockerfile') }}-
       # Sanitizer runtimes from LLVM 18 / GCC 13 can fail to map shadow memory with the
       # high ASLR entropy (vm.mmap_rnd_bits=32) of recent runner kernels. Containers share
       # the host kernel, so lower it on the runner.
@@ -86,11 +92,21 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-valgrind-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-valgrind-${{ hashFiles('docker/Dockerfile') }}-
       - run: docker run --rm --cap-add=SYS_PTRACE -v "$PWD":/work -w /work satsim-ci scripts/ci.sh valgrind
 
   tidy:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -102,7 +118,7 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - run: docker run --rm --cap-add=SYS_PTRACE -v "$PWD":/work -w /work satsim-ci scripts/ci.sh tidy
+      - run: docker run --rm --cap-add=SYS_PTRACE -v "$PWD":/work -w /work satsim-ci scripts/ci.sh tidy ${{ matrix.part }}
 
   validate:
     runs-on: ubuntu-24.04
@@ -118,6 +134,12 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-validate-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-validate-${{ hashFiles('docker/Dockerfile') }}-
       # No network inside the container: the comparison must read only the committed files.
       - run: docker run --rm --network none -v "$PWD":/work -w /work satsim-ci scripts/ci.sh validate
 
@@ -135,6 +157,12 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-validate-topology-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-validate-topology-${{ hashFiles('docker/Dockerfile') }}-
       # No network inside the container: the ideal shell is written from the committed files.
       - run: docker run --rm --network none -v "$PWD":/work -w /work satsim-ci scripts/ci.sh validate-topology
 
@@ -152,6 +180,12 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-validate-routing-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-validate-routing-${{ hashFiles('docker/Dockerfile') }}-
       # No network inside the container: the shells are written from the committed files.
       - run: docker run --rm --network none -v "$PWD":/work -w /work satsim-ci scripts/ci.sh validate-routing
 
@@ -169,6 +203,12 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-validate-failures-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-validate-failures-${{ hashFiles('docker/Dockerfile') }}-
       # No network inside the container: the shell is written from the committed files.
       - run: docker run --rm --network none -v "$PWD":/work -w /work satsim-ci scripts/ci.sh validate-failures
 
@@ -186,5 +226,50 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-dashboard-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-dashboard-${{ hashFiles('docker/Dockerfile') }}-
       # The network is needed once, for `npm ci`.
-      - run: docker run --rm -v "$PWD":/work -w /work satsim-ci scripts/ci.sh dashboard
+      - run: docker run --rm -v "$PWD":/work -w /work satsim-ci scripts/ci.sh dashboard-build
+      # What the browser test reads: the built page and the engine's CSV files, without the
+      # 1.4 GB of positions only the data check needs.
+      - uses: actions/cache/save@v5
+        with:
+          path: |
+            dashboard/dist
+            results/dashboard/small/*.csv
+            !results/dashboard/small/positions*.csv
+          key: dashboard-page-${{ github.run_id }}
+
+  dashboard-browser:
+    needs: dashboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: satsim-ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            dashboard/dist
+            results/dashboard/small/*.csv
+            !results/dashboard/small/positions*.csv
+          key: dashboard-page-${{ github.run_id }}
+          fail-on-cache-miss: true
+      # The network is needed once, for `npm ci`.
+      - run: docker run --rm -v "$PWD":/work -w /work satsim-ci scripts/ci.sh dashboard-browser ${{ matrix.part }}

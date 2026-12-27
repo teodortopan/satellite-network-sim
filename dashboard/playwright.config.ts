@@ -16,7 +16,9 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 90_000,
   expect: { timeout: 30_000 },
-  fullyParallel: false,
+  // One test at a time, because each draws WebGL on the processor. Every test stands on its own,
+  // so --shard (scripts/ci.sh dashboard-browser 1/2) may split a file's tests over machines.
+  fullyParallel: true,
   workers: 1,
   forbidOnly: true,
   retries: 0,

@@ -1,7 +1,7 @@
 # CI and local checks
 
 All checks run inside one Docker image (`docker/Dockerfile`, Ubuntu 24.04 with GCC 13,
-Clang 18, CMake, Ninja, Valgrind, clang-format, clang-tidy, and Python 3 with the packages
+Clang 18, CMake, Ninja, ccache, Valgrind, clang-format, clang-tidy, and Python 3 with the packages
 pinned in `python/requirements.txt`: ruff, pyerfa, Skyfield, python-sgp4, matplotlib; and for
 the dashboard Node 22, the Chromium build of one pinned Playwright release and one pinned
 Emscripten release, which compiles the routing program to WebAssembly). GitHub
@@ -17,6 +17,7 @@ scripts/check.sh            # every step; exit 0 only if all pass
 scripts/check.sh valgrind   # one step: format, python-lint, asan-gcc, asan-clang, valgrind, tidy,
                             # validate, validate-topology, validate-routing,
                             # validate-failures or dashboard
+scripts/check.sh tidy 1/2   # half of the files; the other half is tidy 2/2
 ```
 
 Build trees go to `build/<step>` (for example `build/asan-clang`), including the GoogleTest
@@ -26,6 +27,24 @@ The tests of the sanitizer and Valgrind steps, the test executables under Valgri
 files under clang-tidy each run side by side, one per core (`nproc`). Nothing is skipped: one
 failing test, executable or file still fails its step. On 4 cores this took the Valgrind step
 from 215 s to 60 s and clang-tidy from 19 minutes to 8.
+
+Compiles go through ccache (`build/ccache`, 1 GB at most): an object file whose source,
+headers, flags and compiler are all unchanged is taken from there. Delete the directory to
+compile everything again.
+
+## What GitHub runs side by side
+
+Each step is a job of its own on its own machine, with three exceptions:
+
+- **`tidy` is two jobs**, `tidy 1/2` and `tidy 2/2`. The parts take every second file of the
+  sorted list, so together they are every file once.
+- **The dashboard is three jobs.** `dashboard-build` does everything up to the built page and
+  hands over the page and the engine's CSV files (without the 1.4 GB of positions that only the
+  data check reads). `dashboard-browser 1/2` and `2/2` then share out the browser tests.
+- **`asan` is two jobs**, one per compiler.
+
+`build/ccache` is kept between runs, one for each job that compiles, under a hash of the C++
+files and of the Dockerfile. A push that changes only the page compiles no C++.
 
 ## Jobs
 
@@ -145,7 +164,9 @@ seven minutes of the real snapshot, one scenario per story, the WebAssembly prog
 inputs, the place list) into `dashboard/public/data/`, and runs the data check on it. It then
 installs the page's packages from `dashboard/package-lock.json` (`npm ci`, the only part that
 needs the network), runs the engine check, and runs the type check, the lint, the unit tests,
-the build and the browser test. Measured in a cloud session (4 cores, 2026-11-23, before the
+the build and the browser test. `dashboard-build` is the step without the browser test, and
+`dashboard-browser` the browser test alone, on the page and CSV files the first one left.
+Measured in a cloud session (4 cores, 2026-11-23, before the
 WebAssembly build and the Phase 6 tests): 2 minutes 28 seconds once the programs are built.
 
 The engine check (`docs/phase-6-playground.md` 3.4) runs the exported WebAssembly program in
