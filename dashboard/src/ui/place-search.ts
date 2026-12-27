@@ -156,6 +156,10 @@ export class PlaceBox {
     this.input.addEventListener('focus', () => {
       this.input.select();
     });
+    // A chosen name is replaced as a whole, also when the box still has the cursor from before.
+    this.input.addEventListener('click', () => {
+      if (this.value !== null) this.input.select();
+    });
     this.input.addEventListener('blur', () => {
       // Leaving a half-typed box: back to the place it held.
       if (this.value === null && this.last !== null) this.set(this.last);

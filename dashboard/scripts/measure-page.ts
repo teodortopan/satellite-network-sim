@@ -1,6 +1,6 @@
 // Measures the built page as a visitor meets it (docs/phase-7-plan.md, unit 0): how much it
-// downloads and how long until it can be used, at set network speeds; how long from "Show the
-// route" to the first new route on screen and to the finished run; and how many times the
+// downloads and how long until it can be used, at set network speeds; how long from choosing a
+// place to the first new route on screen and to the finished run; and how many times the
 // globe is drawn while the clock is paused and nothing is touched.
 //
 // Run by hand after `npm run build`, not in CI: times on a shared machine are too noisy to
@@ -31,7 +31,7 @@ const NETWORKS: readonly { name: string; mbit?: number; latency?: number; cpu?: 
   { name: '4G, 9 Mb/s, processor 4x slower', mbit: 9, latency: 85, cpu: 4 },
 ];
 const PARTS = ['load', 'route', 'paused'] as const;
-const STORIES = ['explore', 'failure', 'route', 'constellation', 'resilience'];
+const STORIES = ['explore', 'why', 'broken-satellite', 'changing-path', 'one-network', 'many-failures', 'failure', 'route', 'constellation', 'resilience'];
 
 function argument(flag: string, fallback: string): string {
   const i = process.argv.indexOf(flag);
@@ -99,33 +99,50 @@ async function load(browser: Browser, url: string): Promise<void> {
   }
 }
 
-/** From the press to the first change of the shown route's origin, and to the end of the run. */
+/** From choosing a place in the sentence to the first change of the route shown, and to the
+ * end of the run. The engine is downloaded and compiled before the first of the two runs. */
 async function route(browser: Browser, url: string): Promise<void> {
-  console.log('"Show the route", no network limit');
+  console.log('a new place chosen, no network limit');
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url);
   await usable(page);
-  for (const label of ['first press', 'second press']) {
-    const times = await page.evaluate(
-      () =>
-        new Promise<{ first: number | null; done: number }>((resolve, reject) => {
-          const section = document.querySelector('.explore') as HTMLElement;
-          const began = performance.now();
-          let first: number | null = null;
-          section.dataset.runState = 'measuring';
-          const look = (): void => {
-            const state = section.dataset.runState;
-            const now = performance.now() - began;
-            if (first === null && (state === 'partial' || state === 'done')) first = now;
-            if (state === 'done') resolve({ first, done: now });
-            else if (state === 'error' || now > 90_000) reject(new Error(`the run ended as ${state ?? ''}`));
-            else setTimeout(look, 20);
-          };
-          (document.querySelector('.trip-go') as HTMLElement).click();
-          look();
-        }),
-    );
-    console.log(`  ${label}: first route after ${((times.first ?? times.done) / 1000).toFixed(1)} s, finished after ${(times.done / 1000).toFixed(1)} s`);
+  for (const [label, name] of [
+    ['first run', 'Lagos'],
+    ['second run', 'Sydney'],
+  ] as const) {
+    const box = page.locator('.sentence .place-input').nth(1);
+    await box.click();
+    await box.pressSequentially(name);
+    await page.locator('.sentence [role="option"]').first().waitFor();
+    await page.keyboard.press('ArrowDown');
+    // Enter chooses the place, and the clock starts with it.
+    await page.evaluate(() => {
+      const w = window as unknown as { times: Promise<{ first: number; done: number }> };
+      w.times = new Promise((resolve, reject) => {
+        document.addEventListener(
+          'keydown',
+          () => {
+            const home = document.querySelector('.home') as HTMLElement;
+            const began = performance.now();
+            let first: number | null = null;
+            home.dataset.runState = 'measuring';
+            const look = (): void => {
+              const state = home.dataset.runState;
+              const now = performance.now() - began;
+              if (first === null && (state === 'partial' || state === 'done')) first = now;
+              if (state === 'done') resolve({ first: first ?? now, done: now });
+              else if (state === 'error' || now > 90_000) reject(new Error(`the run ended as ${state ?? ''}`));
+              else setTimeout(look, 20);
+            };
+            setTimeout(look, 0);
+          },
+          { capture: true, once: true },
+        );
+      });
+    });
+    await page.keyboard.press('Enter');
+    const times = await page.evaluate(() => (window as unknown as { times: Promise<{ first: number; done: number }> }).times);
+    console.log(`  ${label}: first route after ${(times.first / 1000).toFixed(1)} s, finished after ${(times.done / 1000).toFixed(1)} s`);
   }
   await page.close();
 }
@@ -148,12 +165,13 @@ async function paused(browser: Browser, url: string): Promise<void> {
     await page.goto('about:blank');
     await page.goto(`${url}#${story}`);
     await usable(page);
-    const play = page.locator('.clock-play');
-    if ((await play.count()) > 0) {
-      await page.waitForTimeout(500);
-      if ((await play.getAttribute('aria-pressed')) === 'true') await play.click();
-    }
-    await page.waitForTimeout(1500);
+    // A full page's clock is a pressed button while it plays; the other pages' button says
+    // "Pause" then.
+    await page.waitForTimeout(500);
+    const playing = page.locator('.clock-play[aria-pressed="true"]').or(page.locator('.home-pause, .tour-pause').filter({ hasText: 'Pause' }));
+    if ((await playing.count()) > 0) await playing.click();
+    // The camera of a tour glides to its first step.
+    await page.waitForTimeout(6000);
     const before = await page.evaluate(() => (window as unknown as { draws: number }).draws);
     await page.waitForTimeout(2000);
     const after = await page.evaluate(() => (window as unknown as { draws: number }).draws);
