@@ -229,6 +229,17 @@ test('a name being typed is not overwritten when a run ends, and a half-typed on
   await expect(to).toHaveValue(before);
 });
 
+test('a box that was just used takes a new name in place of the old one', async ({ page }) => {
+  // The fault: Enter left the cursor in the box, so the next click selected nothing and the
+  // new name was added to the old one ("LagosSydney").
+  await open(page, 'explore');
+  await choose(page, 1, 'Lagos');
+  const input = page.locator('.place-box').nth(1).locator('input');
+  await input.click();
+  await input.pressSequentially('Syd', { delay: 20 });
+  await expect(input).toHaveValue('Syd');
+});
+
 test('a click on the globe offers the place under it, as the start or the end', async ({ page }) => {
   await open(page, 'explore');
   await pause(page);
