@@ -59,7 +59,8 @@ what is left when many fail. Everything else on the page is a saved engine run, 
 compares every number the page loads with the engine's own output. How it is built and checked is
 in [docs/phase-5-results.md](docs/phase-5-results.md) and
 [docs/phase-6-playground.md](docs/phase-6-playground.md); the design, with every word of the
-tours, in [docs/phase-7-redesign.md](docs/phase-7-redesign.md).
+tours, in [docs/phase-7-redesign.md](docs/phase-7-redesign.md); what Phase 7 gained in speed, in
+[docs/phase-7-results.md](docs/phase-7-results.md).
 
 This repository is the source of truth for the project.
 

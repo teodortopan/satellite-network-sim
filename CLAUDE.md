@@ -40,11 +40,10 @@ glossary of every orbital term used here.
   `validate-topology`, `validate-routing`, `validate-failures`, `dashboard`, or its two halves
   `dashboard-build` and `dashboard-browser`). `tidy 1/2` and `dashboard-browser 1/2` do half of
   the files or tests. Compiles are kept in `build/ccache`.
-  Measured in a cloud session (x86-64, 4 cores, 2026-11-23): the full check takes
-  about 16 minutes once the build trees exist, and longer on a session's first run,
-  which compiles everything. clang-tidy is the longest step (about 8 minutes when
-  the cores are shared with other work); the 852 sanitizer tests take under a minute
-  with either compiler. Prefer `asan-clang` while iterating.
+  Measured in a cloud session (x86-64, 4 cores, 2026-12-27): the full check takes
+  about 35 minutes after a change to the engine. The browser test is the longest step (about
+  10 minutes), then clang-tidy (about 8); the 871 sanitizer tests take under a minute with
+  either compiler once built. Prefer `asan-clang` while iterating.
 - `topology`, `routing` and `failures` take `--threads N` (default 1): the threads share the
   work of each step, and every output is byte-identical with any number.
 - `failures --batch FILE` does many runs in one process and shares the snapshot, shells,
