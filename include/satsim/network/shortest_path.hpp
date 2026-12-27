@@ -66,4 +66,14 @@ struct ShortestPaths {
 [[nodiscard]] ShortestPaths shortest_paths_avoiding(const Graph& graph, std::size_t source,
                                                     std::span<const std::size_t> blocked);
 
+/// The chosen path from `source` to `target` that never enters a node of `blocked`: exactly
+/// shortest_paths_avoiding(graph, source, blocked).path_to(target), without searching further
+/// once the target is reached. For one target; a caller with several from one source is better
+/// off with the whole tree.
+///
+/// Preconditions: source and target < graph.node_count().
+[[nodiscard]] std::vector<std::size_t> shortest_path(const Graph& graph, std::size_t source,
+                                                     std::size_t target,
+                                                     std::span<const std::size_t> blocked = {});
+
 }  // namespace satsim::network

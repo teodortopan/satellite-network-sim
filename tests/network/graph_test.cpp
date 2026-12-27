@@ -2,8 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -52,6 +54,15 @@ TEST(GraphTest, BadEdgesAreRefusedAndLeaveTheGraphUnchanged) {
   EXPECT_EQ(satsim::network::name_of(EdgeError::kNegativeDelay), "negative_delay");
   EXPECT_EQ(satsim::network::name_of(EdgeError::kNonFiniteDelay), "non_finite_delay");
   EXPECT_EQ(satsim::network::name_of(EdgeError::kNodeOutOfRange), "node_out_of_range");
+}
+
+// The searches keep a node index in 32 bits, so a graph refuses more nodes than that before it
+// asks for any memory. (Where a size has 32 bits, no count is too large.)
+TEST(GraphTest, MoreNodesThanASearchCanNumberAreRefused) {
+  if constexpr (sizeof(std::size_t) > 4) {
+    constexpr auto kMost = static_cast<std::size_t>(Graph::kMaxNodeCount);
+    EXPECT_THROW(Graph(kMost + 1), std::length_error);
+  }
 }
 
 }  // namespace

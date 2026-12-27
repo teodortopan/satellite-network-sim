@@ -7,9 +7,9 @@
 #include <cstdint>
 #include <limits>
 #include <random>
-#include <tuple>
 #include <vector>
 
+#include "plain.hpp"
 #include "satsim/network/graph.hpp"
 
 namespace {
@@ -19,6 +19,7 @@ using satsim::network::kNoNode;
 using satsim::network::shortest_paths;
 using satsim::network::shortest_paths_avoiding;
 using satsim::network::ShortestPaths;
+using satsim::network::testing::plain_shortest_paths;
 using Path = std::vector<std::size_t>;
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
@@ -150,49 +151,6 @@ TEST(ShortestPathTest, ParallelEdgesAndSelfLoopsDoNotMatter) {
   EXPECT_EQ(p.hops[1], 1U);
 }
 
-// A simple O(n^2) Dijkstra with the same documented rule: settle the unsettled node with the
-// smallest (delay, hops, node), relax with (delay, hops, predecessor) compared
-// lexicographically.
-ShortestPaths reference(const Graph& g, std::size_t source) {
-  const std::size_t n = g.node_count();
-  ShortestPaths r{.source = source,
-                  .delay_s = std::vector<double>(n, kInf),
-                  .hops = std::vector<std::size_t>(n, 0),
-                  .predecessor = std::vector<std::size_t>(n, kNoNode)};
-  std::vector<bool> done(n, false);
-  r.delay_s[source] = 0.0;
-  for (std::size_t round = 0; round < n; ++round) {
-    std::size_t best = kNoNode;
-    for (std::size_t v = 0; v < n; ++v) {
-      if (done[v] || std::isinf(r.delay_s[v])) {
-        continue;
-      }
-      // (delay, hops, node) lexicographically; v > best always, so a tie keeps best.
-      if (best == kNoNode || r.delay_s[v] < r.delay_s[best] ||
-          (r.delay_s[v] == r.delay_s[best] && r.hops[v] < r.hops[best])) {
-        best = v;
-      }
-    }
-    if (best == kNoNode) {
-      break;
-    }
-    done[best] = true;
-    for (const auto& e : g.edges_from(best)) {
-      if (done[e.to]) {
-        continue;
-      }
-      const double d = r.delay_s[best] + e.delay_s;
-      const std::size_t h = r.hops[best] + 1;
-      if (std::tie(d, h, best) < std::tie(r.delay_s[e.to], r.hops[e.to], r.predecessor[e.to])) {
-        r.delay_s[e.to] = d;
-        r.hops[e.to] = h;
-        r.predecessor[e.to] = best;
-      }
-    }
-  }
-  return r;
-}
-
 // Random sparse graphs, once with small integer delays (many exact ties) and once with real
 // delays, every fourth node as the source. The delays are also checked to be the true minimum:
 // no edge can improve any label (the Bellman optimality condition). The per-node checks are
@@ -218,7 +176,7 @@ TEST(ShortestPathTest, RandomGraphsAgreeWithASimpleReference) {
     std::size_t reached = 0;
     for (std::size_t source = 0; source < kNodes; source += 4) {
       const ShortestPaths p = shortest_paths(g, source);
-      const ShortestPaths r = reference(g, source);
+      const ShortestPaths r = plain_shortest_paths(g, source);
       ASSERT_EQ(p.delay_s, r.delay_s) << "source " << source;
       ASSERT_EQ(p.hops, r.hops) << "source " << source;
       ASSERT_EQ(p.predecessor, r.predecessor) << "source " << source;

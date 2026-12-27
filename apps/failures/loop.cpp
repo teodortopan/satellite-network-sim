@@ -774,10 +774,9 @@ std::optional<std::string> LoopStep::repairs_at(double t) {
                   continue;
                 }
                 const std::size_t source = slot.engine->source_node(d2, s2);
-                const network::ShortestPaths paths = network::shortest_paths_avoiding(
-                    slot.planning, l.satellite(*pick),
+                const routing::Route tail = network::shortest_path(
+                    slot.planning, l.satellite(*pick), slot.engine->target_node(d2),
                     std::vector<std::size_t>{l.satellite(dead), source});
-                const routing::Route tail = paths.path_to(slot.engine->target_node(d2));
                 if (tail.empty()) {
                   continue;
                 }
@@ -802,9 +801,8 @@ std::optional<std::string> LoopStep::repairs_at(double t) {
           std::vector<std::size_t> blocked(old.begin(),
                                            old.begin() + static_cast<std::ptrdiff_t>(plan->node));
           blocked.push_back(old[plan->node + 1]);
-          const network::ShortestPaths paths =
-              network::shortest_paths_avoiding(slot.planning, old[plan->node], blocked);
-          const routing::Route backup = paths.path_to(old.back());
+          const routing::Route backup =
+              network::shortest_path(slot.planning, old[plan->node], old.back(), blocked);
           if (backup.empty()) {
             continue;
           }
