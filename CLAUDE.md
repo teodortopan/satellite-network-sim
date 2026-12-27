@@ -37,7 +37,9 @@ glossary of every orbital term used here.
   It needs only Docker on the host.
 - `scripts/check.sh <step>` runs one step (`format`, `python-lint`,
   `asan-gcc`, `asan-clang`, `tsan`, `valgrind`, `tidy`, `validate`,
-  `validate-topology`, `validate-routing`, `validate-failures`, `dashboard`).
+  `validate-topology`, `validate-routing`, `validate-failures`, `dashboard`, or its two halves
+  `dashboard-build` and `dashboard-browser`). `tidy 1/2` and `dashboard-browser 1/2` do half of
+  the files or tests. Compiles are kept in `build/ccache`.
   Measured in a cloud session (x86-64, 4 cores, 2026-11-23): the full check takes
   about 16 minutes once the build trees exist, and longer on a session's first run,
   which compiles everything. clang-tidy is the longest step (about 8 minutes when
@@ -55,6 +57,9 @@ glossary of every orbital term used here.
   each script's docstring.
   So are Phase 3's 15 real-data runs (`python/run_phase3.py`, about 30 minutes) and
   `python/plot_phase3.py`, with commands in `docs/phase-3-results.md`.
+  The page's measurements (`dashboard/scripts/measure-page.ts`: download, load times at several
+  network speeds, the first route after a press, drawing while paused) are run by hand on a
+  built page.
   Phase 4's runs (`python/run_phase4.py`, about 3,300 short runs, about two hours on 4 cores; `--reuse`
   picks up where a stopped run left off; failure files from `python/make_failures.py`), its
   two comparisons (`python/compare_failures.py`) and `python/plot_phase4.py` are run by hand
@@ -62,7 +67,7 @@ glossary of every orbital term used here.
 - The dashboard (`dashboard/`, specs `docs/phase-5-dashboard.md` and
   `docs/phase-6-playground.md`): `python/export_dashboard.py`
   writes its data into `dashboard/public/data/` (not in git; `--small` for tests, about 30
-  seconds; the full export about 5 minutes) and `python/check_dashboard_data.py` checks it. In
+  seconds; the full export about 2 minutes on 4 cores) and `python/check_dashboard_data.py` checks it. In
   `dashboard/`: `npm run dev`, `build`, `typecheck`, `lint`, `test`, `e2e`. The file shapes are
   in `dashboard/data-format.md`. The export also copies the routing program in WebAssembly
   (`apps/routing_wasm`, built by `scripts/ci.sh` into `build/wasm/bin`; `--engine`) and its
