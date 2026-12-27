@@ -223,6 +223,7 @@ export class RouteView {
         linkLines.visible = on;
         satDots.visible = on;
         globe.dataset.satellitesShown = String(on);
+        this.stage.invalidate();
       }),
     );
     // Widest first, so routes the rules share show as nested stripes of every style.
@@ -331,6 +332,7 @@ export class RouteView {
       this.stage.scene.remove(this.pickedDots);
       this.pickedDots.geometry.dispose();
       this.pickedDots = null;
+      this.stage.invalidate();
     }
     if (places.length === 0) return;
     this.pickedDots = this.stage.fixedDots(
@@ -496,6 +498,7 @@ export class RouteView {
     this.causePosition.needsUpdate = true;
     this.causeDots.geometry.setDrawRange(0, causes);
     c.charts.setTime(t);
+    this.stage.invalidate();
     return true;
   }
 

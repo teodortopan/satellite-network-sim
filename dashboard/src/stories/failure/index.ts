@@ -224,6 +224,7 @@ class ScenarioView {
     if (t !== this.drawn_t && this.field.update(this.scenario.run_start_s + t)) {
       this.drawn_t = t;
       for (const lane of this.lanes) lane.update(t);
+      this.globe.invalidate();
       this.facts.update(t);
     }
     for (const lane of this.lanes) lane.zoom = this.globe.zoom;

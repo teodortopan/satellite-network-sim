@@ -2,6 +2,10 @@
 // page element; its scene is drawn into the part of the shared canvas under that element
 // (viewport and scissor), so three side-by-side lanes cost one WebGL context, one upload of
 // the shared satellite positions per frame, and one set of controls that turns them together.
+//
+// render() is called every frame but draws only when the picture would change: the camera
+// moved, a view moved or changed size on the page, or whoever changed a scene said so with
+// invalidate(). A paused globe that nobody touches costs nothing.
 
 import { PerspectiveCamera, Vector3, WebGLRenderer, type Scene } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -22,6 +26,10 @@ export class GlobeView {
   readonly controls: OrbitControls;
   private readonly views: View[] = [];
   private readonly resize: ResizeObserver;
+  private dirty = true;
+  /** Where every view was when last drawn. */
+  private drawnLayout = '';
+  private draws = 0;
 
   constructor(
     readonly host: HTMLElement,
@@ -43,15 +51,26 @@ export class GlobeView {
     this.controls.zoomSpeed = 0.8;
     this.controls.minDistance = 1.25;
     this.controls.maxDistance = 9;
-    this.resize = new ResizeObserver(() => {
+    this.controls.addEventListener('change', this.invalidate);
+    canvas.addEventListener('webglcontextrestored', this.invalidate);
+    // Setting the size empties the canvas.
+    const fit = (): void => {
       this.renderer.setSize(host.clientWidth, host.clientHeight, false);
-    });
+      this.invalidate();
+    };
+    this.resize = new ResizeObserver(fit);
     this.resize.observe(host);
-    this.renderer.setSize(host.clientWidth, host.clientHeight, false);
+    fit();
   }
+
+  /** Something in a view's scene changed: draw at the next render(). */
+  readonly invalidate = (): void => {
+    this.dirty = true;
+  };
 
   setViews(views: readonly View[]): void {
     this.views.splice(0, this.views.length, ...views);
+    this.invalidate();
   }
 
   /** Look at the globe from above `direction` (scene coordinates), `distance` radii out. */
@@ -60,6 +79,7 @@ export class GlobeView {
     this.camera.position.copy(d.multiplyScalar(distance));
     this.camera.lookAt(0, 0, 0);
     this.controls.update();
+    this.invalidate();
   }
 
   /** How much bigger dots are drawn than at the nominal distance (they grow as one zooms in). */
@@ -67,15 +87,25 @@ export class GlobeView {
     return Math.sqrt(NOMINAL_DISTANCE / this.camera.position.length());
   }
 
+  /** Draw the views if anything changed since the last time (called every frame). */
   render(): void {
+    // Moves the camera on while a turn dies out, and says so with a change event.
     this.controls.update();
     const canvasRect = this.renderer.domElement.getBoundingClientRect();
+    const rects = this.views.map((v) => v.element.getBoundingClientRect());
+    const onScreen = rects.map((r) => r.width >= 1 && r.height >= 1 && r.bottom >= 0 && r.top <= window.innerHeight);
+    const layout = rects.map((r, i) => (onScreen[i] === true ? `${r.left - canvasRect.left} ${canvasRect.bottom - r.bottom} ${r.width} ${r.height}` : 'off')).join();
+    if (!this.dirty && layout === this.drawnLayout) return;
+    this.dirty = false;
+    this.drawnLayout = layout;
+    // For the browser test: how many times the globe was drawn.
+    this.renderer.domElement.dataset.draws = String(++this.draws);
     const ratio = this.renderer.getPixelRatio();
     this.renderer.setScissor(0, 0, canvasRect.width, canvasRect.height);
     this.renderer.clear();
-    for (const view of this.views) {
-      const r = view.element.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.top > window.innerHeight) continue;
+    for (const [i, view] of this.views.entries()) {
+      const r = rects[i];
+      if (r === undefined || onScreen[i] !== true) continue;
       const left = r.left - canvasRect.left;
       const bottom = canvasRect.bottom - r.bottom;
       this.renderer.setViewport(left, bottom, r.width, r.height);
