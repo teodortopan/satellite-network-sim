@@ -1,10 +1,30 @@
 #!/usr/bin/env bash
 # CI steps. Runs inside the satsim-ci Docker image, from the repo root.
-# Usage: scripts/ci.sh <format|python-lint|asan-gcc|asan-clang|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-site|all>
+# Usage: scripts/ci.sh <format|python-lint|asan-gcc|asan-clang|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part]
+# `tidy` and `dashboard-browser` take a part, such as 1/2: that share of their files or tests,
+# so CI can spread them over machines. Without one they do everything.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <format|python-lint|asan-gcc|asan-clang|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-site|all>" >&2
+  echo "usage: $0 <format|python-lint|asan-gcc|asan-clang|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part, such as 1/2; tidy and dashboard-browser only]" >&2
+}
+
+# Compiles go through ccache, which keeps each object file under a hash of everything that went
+# into it (the preprocessed source, the flags, the compiler) and hands it back when nothing of
+# that changed. In CI the workflow keeps build/ccache between runs, so a push that changes only
+# the page compiles no C++. The Emscripten version is named on its own, because em++ is a
+# script that stays the same while the compiler behind it changes.
+use_compile_cache() {
+  export CCACHE_DIR=${CCACHE_DIR:-$PWD/build/ccache}
+  export CCACHE_MAXSIZE=1G CCACHE_COMPILERCHECK=content
+  export CCACHE_EXTRAFILES=$SATSIM_EMSCRIPTEN/emscripten-version.txt
+  export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+}
+
+# The lines of stdin that belong to a part: 2/3 is the 2nd, 5th, 8th and so on, so the parts
+# together are every line once.
+lines_of_part() {
+  awk -v i="${1%/*}" -v n="${1#*/}" 'NR % n == i % n'
 }
 
 # Our C++ sources (not third-party code under build/).
@@ -82,17 +102,18 @@ step_valgrind() {
 step_tidy() {
   local dir=build/tidy
   CC=clang CXX=clang++ cmake --preset tidy -B "$dir"
-  local files
+  local part=${1:-1/1} files
   # apps/routing_wasm/ is compiled only by Emscripten (its main.cpp includes Emscripten's
   # headers), so it is not in this native compile_commands.json and is not tidied; clang-format
   # still checks it, and its build has our warnings as errors.
-  mapfile -t files < <(our_sources | grep '\.cpp$' | grep -v '^apps/routing_wasm/')
+  mapfile -t files < <(our_sources | grep '\.cpp$' | grep -v '^apps/routing_wasm/' |
+    lines_of_part "$part")
   clang-tidy --version
   # Headers are checked through the .cpp files that include them (HeaderFilterRegex).
   # One clang-tidy per file, as many at once as there are cores; xargs exits non-zero if any
   # of them does.
   printf '%s\n' "${files[@]}" | xargs -P "$(nproc)" -n 1 clang-tidy -p "$dir" --quiet
-  echo "tidy: ${#files[@]} files OK"
+  echo "tidy: ${#files[@]} files OK (part $part)"
 }
 
 # The propagate program, optimised and without sanitizers, checked against Skyfield on a
@@ -185,8 +206,8 @@ install_dashboard_packages() {
 # engine's CSV files and measures the interpolation error; the engine check, which runs the
 # exported WebAssembly program in Node and holds it to the route story and to the native
 # routing program (dashboard/scripts/check-engine.ts); then the page's type check, lint, unit
-# tests, build and browser test on that data. Only `npm ci` needs the network.
-step_dashboard() {
+# tests and build. Only `npm ci` needs the network.
+step_dashboard_build() {
   local dir=build/validate
   build_export_programs "$dir"
   build_wasm_engine
@@ -194,12 +215,23 @@ step_dashboard() {
   python3 python/check_dashboard_data.py --engine build/wasm/bin
   install_dashboard_packages
   node dashboard/scripts/check-engine.ts --routing "$dir/bin/routing"
-  cd dashboard
-  npm run typecheck
-  npm run lint
-  npm test
-  npm run build
-  npm run e2e -- --trace off
+  (cd dashboard && npm run typecheck && npm run lint && npm test && npm run build)
+}
+
+# The browser test of the page dashboard-build left in dashboard/dist, against the engine's
+# CSV files in results/dashboard/small.
+browser_tests() {
+  (cd dashboard && npm run e2e -- --trace off --shard="${1:-1/1}")
+}
+
+step_dashboard_browser() {
+  install_dashboard_packages
+  browser_tests "$@"
+}
+
+step_dashboard() {
+  step_dashboard_build
+  browser_tests
 }
 
 # The site as it is published: the full export, its data check, and the built page in
@@ -215,19 +247,32 @@ step_dashboard_site() {
 }
 
 run_step() {
-  echo "==> $1"
+  echo "==> $*"
+  local part=${2:-}
+  if [[ -n $part ]]; then
+    if [[ $1 != tidy && $1 != dashboard-browser ]] ||
+      [[ ! $part =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
+      ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+      usage
+      exit 2
+    fi
+  fi
+  # clang-tidy reads the compile commands of its build tree and compiles nothing.
+  [[ $1 == tidy ]] || use_compile_cache
   case "$1" in
     format) step_format ;;
     python-lint) step_python_lint ;;
     asan-gcc) run_asan gcc gcc g++ ;;
     asan-clang) run_asan clang clang clang++ ;;
     valgrind) step_valgrind ;;
-    tidy) step_tidy ;;
+    tidy) step_tidy ${part:+"$part"} ;;
     validate) step_validate ;;
     validate-topology) step_validate_topology ;;
     validate-routing) step_validate_routing ;;
     validate-failures) step_validate_failures ;;
     dashboard) step_dashboard ;;
+    dashboard-build) step_dashboard_build ;;
+    dashboard-browser) step_dashboard_browser ${part:+"$part"} ;;
     dashboard-site) step_dashboard_site ;;
     *)
       usage
@@ -237,13 +282,13 @@ run_step() {
 }
 
 main() {
-  if [[ $# -ne 1 ]]; then
+  if [[ $# -lt 1 || $# -gt 2 || ($1 == all && $# -ne 1) ]]; then
     usage
     exit 2
   fi
 
   if [[ $1 != all ]]; then
-    run_step "$1"
+    run_step "$@"
     return
   fi
 
