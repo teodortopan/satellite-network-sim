@@ -443,7 +443,7 @@ python3 python/compare_failures.py percolation --failures build/validate/bin/fai
 python3 python/plot_phase4.py
 ```
 
-`run_phase4.py` takes about two hours on 4 cores and writes the per-run files to
+`run_phase4.py` takes about an hour and a half on 4 cores and writes the per-run files to
 `results/phase-4/` (not in git) and the summaries to `docs/phase-4-data/`. `--reuse` keeps the
 runs already finished. `plot_phase4.py` reads only the committed summaries.
 
