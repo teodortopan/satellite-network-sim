@@ -8,7 +8,7 @@
 // worker uses only self.postMessage, addEventListener, Blob, URL and import().
 
 import type { FromWorker, InitMessage, RunMessage, ToWorker } from './protocol';
-import { EngineRequestError, runEngine, type EngineFactory } from './run';
+import { EngineNoServiceError, EngineRequestError, runEngine, type EngineFactory } from './run';
 
 interface Loaded {
   init: InitMessage;
@@ -47,15 +47,16 @@ async function run(message: RunMessage): Promise<void> {
       start_utc: message.start_utc,
       duration_s: message.duration_s,
       strategies: message.strategies,
+      model: message.model,
       onProgress: (done, total) => post({ type: 'progress', id: message.id, done, total }),
-      onRows: (routesCsv, steps) => post({ type: 'rows', id: message.id, routesCsv, steps }),
+      onRows: (routesCsv, steps, legsCsv) => post({ type: 'rows', id: message.id, routesCsv, steps, legsCsv }),
     });
     post({ type: 'result', id: message.id, result });
   } catch (error) {
     post({
       type: 'error',
       id: message.id,
-      kind: error instanceof EngineRequestError ? 'request' : 'failed',
+      kind: error instanceof EngineNoServiceError ? 'no-service' : error instanceof EngineRequestError ? 'request' : 'failed',
       message: error instanceof Error ? error.message : String(error),
     });
   }

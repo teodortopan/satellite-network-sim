@@ -21,12 +21,19 @@ runners, so a mistake in their parsing or conversion cannot hide itself. Compare
   - the route story: every delay, every interval of one route (rebuilt here from the routes
     CSV), every drop with the drops CSV, every summary number with the `routing` summary, and
     the settings with the summary's own lines; the landing page's run the same way, and that it
-    is the route story's first pair for the first ten minutes at most;
+    is the route story's first pair for the first ten minutes at most; the customer's run the
+    same way, and that it has the landing page's settings, the realistic model with the
+    highest satellite serving, lowest-delay alone and its three directions;
+  - the legs of those two runs: every length, time and height with the legs CSV, every straight
+    line with it and every exit with the routes CSV's home PoP; that the times add up to the
+    step's delay; and that the runs that should have legs have them, and no others;
   - the failure story: every interval of every lane with the events CSV, every plan with the
     routes CSV, every fact with the facts CSV, the first flood instant of every satellite and
     site (worked out here from the floods CSV), every measure with the measures CSV and with
     docs/phase-4-data/measures.csv, the failed elements with the failure file, the slow-motion
-    spans, and the context rows with docs/phase-4-data/measures.csv;
+    spans, and the context rows with docs/phase-4-data/measures.csv; the path just before the
+    failure with the routing program's routes and legs CSVs, and that program's route, gateway
+    and delay at that second with the baseline lane in the failures program's routes CSV;
   - the falling-apart story: every chart cell with docs/phase-4-data/, every failed
     satellite with the failure file, every failed link with the facts CSV, the planned links
     that did not fail with links-three.csv and the facts CSV, every route with the routes CSV,
@@ -36,7 +43,8 @@ runners, so a mistake in their parsing or conversion cannot hide itself. Compare
     --engine (default build/wasm/bin), every input byte for byte with the snapshot's and the
     ground data's own file, the manifest's `engine` block (its file lists, the settings against
     the landing page's run, the on-demand strategies, its window against the position window, and
-    every flag of its argument list against those settings). That the program reproduces the
+    every flag of its argument list against those settings; its `customer` part the same way
+    against the customer's run). That the program reproduces the
     saved runs is dashboard/scripts/check-engine.ts's job, not this one's;
   - places.json byte for byte with data/ground/places/places.json.
 
@@ -90,6 +98,15 @@ ENGINE_GROUND = (
 )
 PLACES = REPO / "data/ground/places/places.json"
 ENGINE_STRATEGIES = ["lowest-delay", "keep-until-broken", "threshold:2ms"]
+CUSTOMER_STRATEGIES = ["lowest-delay"]
+CUSTOMER_DIRECTIONS = [("New York", "London"), ("London", "New York"), ("Reykjavik", "London")]
+LEG_TIMES = ("up_ms", "lasers_ms", "down_ms", "cable_to_exit_ms", "cable_from_exit_ms")
+CABLES = ("cable_to_exit_km", "cable_to_exit_ms", "cable_from_exit_km", "cable_from_exit_ms")
+LEGS = (
+    *("up_km", "up_ms", "lasers_km", "lasers_ms", "down_km", "down_ms", *CABLES),
+    *("first_height_km", "last_height_km"),
+)
+SUM_TOLERANCE_MS = 1e-9
 
 
 class Check:
@@ -230,9 +247,12 @@ def same_bytes(check: Check, data: Path, exported: str, original: Path) -> None:
         check.differ(exported, "-", "content", "exported", f"differs from {original}")
 
 
-def check_engine(check: Check, data: Path, manifest: dict, story: dict, engine: Path) -> None:
+def check_engine(
+    check: Check, data: Path, manifest: dict, story: dict, customer: dict, engine: Path
+) -> None:
     """The engine/ files and the manifest's engine block (see the module docstring); `story` is
-    the landing page's saved run, whose settings a run made in the page has."""
+    the landing page's saved run, whose settings a run made in the page has, `customer` the
+    customer's."""
     file = "manifest.json"
     block = manifest.get("engine")
     if not isinstance(block, dict):
@@ -258,23 +278,48 @@ def check_engine(check: Check, data: Path, manifest: dict, story: dict, engine: 
         if path not in listed:
             check.differ(file, "engine", "file", path, "not in files")
 
-    s, story_settings = block.get("settings", {}), story["settings"]
-    for key in ("model", "pattern", "replan_s", "planner", "backup", "step_s"):
-        check.same(file, "engine.settings", key, s.get(key), story_settings.get(key))
-    check.same(
-        file,
-        "engine.settings",
-        "plan_time_utc",
-        s.get("plan_time_utc"),
-        manifest["settings"]["plan_time_utc"],
-    )
-    check.same(file, "engine.settings", "roles", s.get("roles"), "study")
-    check.same(file, "engine", "strategies", block.get("strategies"), ENGINE_STRATEGIES)
     window = {
         "start_utc": manifest["settings"]["window_start_utc"],
         "duration_s": manifest["settings"]["window_s"],
     }
     check.same(file, "engine", "window", block.get("window"), window)
+    check_engine_run(check, manifest, "engine", block, story, ENGINE_STRATEGIES, None)
+    check_engine_run(
+        check,
+        manifest,
+        "engine.customer",
+        block.get("customer", {}),
+        customer,
+        CUSTOMER_STRATEGIES,
+        "highest-elevation",
+    )
+
+
+def check_engine_run(
+    check: Check,
+    manifest: dict,
+    where: str,
+    block: dict,
+    story: dict,
+    strategies: list[str],
+    serving: str | None,
+) -> None:
+    """One kind of run made in the page: its settings against the saved run `story`, its
+    strategies, and its argument list against its settings."""
+    file = "manifest.json"
+    s, story_settings = block.get("settings", {}), story["settings"]
+    for key in ("model", "pattern", "replan_s", "planner", "backup", "step_s"):
+        check.same(file, f"{where}.settings", key, s.get(key), story_settings.get(key))
+    check.same(
+        file,
+        f"{where}.settings",
+        "plan_time_utc",
+        s.get("plan_time_utc"),
+        manifest["settings"]["plan_time_utc"],
+    )
+    check.same(file, f"{where}.settings", "roles", s.get("roles"), "study")
+    check.same(file, where, "strategies", block.get("strategies"), strategies)
+    check.same(file, f"{where}.settings", "serving", s.get("serving"), serving)
 
     arguments = block.get("arguments")
     if (
@@ -282,10 +327,10 @@ def check_engine(check: Check, data: Path, manifest: dict, story: dict, engine: 
         or len(arguments) % 2
         or not all(isinstance(a, str) for a in arguments)
     ):
-        check.differ(file, "engine", "arguments", arguments, "flag and value pairs")
+        check.differ(file, where, "arguments", arguments, "flag and value pairs")
         return
     given = dict(zip(arguments[::2], arguments[1::2], strict=True))
-    check.same(file, "engine.arguments", "flags", len(given), len(arguments) // 2)
+    check.same(file, f"{where}.arguments", "flags", len(given), len(arguments) // 2)
     expected = {
         "--snapshot": "{snapshot}",
         "--ground": "{ground}",
@@ -302,11 +347,14 @@ def check_engine(check: Check, data: Path, manifest: dict, story: dict, engine: 
         "--backup": s.get("backup"),
         "--out": "-",
         "--drops-out": "{drops}",
+        "--legs-out": "{legs}",
         "--plan-time": s.get("plan_time_utc"),
     }
-    check.same(file, "engine.arguments", "flag names", sorted(given), sorted(expected))
+    if serving is not None:
+        expected["--serving"] = serving
+    check.same(file, f"{where}.arguments", "flag names", sorted(given), sorted(expected))
     for flag, value in expected.items():
-        check.same(file, "engine.arguments", flag, given.get(flag), value)
+        check.same(file, f"{where}.arguments", flag, given.get(flag), value)
 
 
 def check_satellites(check: Check, satellites: dict, res: Path) -> list[int]:
@@ -648,6 +696,75 @@ def check_try(check: Check, story: dict, route: dict, window_s: int) -> None:
     check.same(file, "-", "directions", pairs, [ends, ends[::-1]])
 
 
+def check_customer(check: Check, story: dict, landing: dict, res: Path, names: Names) -> None:
+    """What makes the customer's run the customer's (its numbers: check_route)."""
+    file, settings = "story-customer.json", story["settings"]
+    check.same(file, "settings", "model", settings["model"], "realistic")
+    check.same(file, "settings", "strategies", settings["strategies"], CUSTOMER_STRATEGIES)
+    theirs = landing["settings"]
+    check.same(file, "settings", "keys", sorted(settings), sorted(theirs))
+    for key in sorted(set(theirs) - {"model", "strategies"}):
+        check.same(file, "settings", key, settings.get(key), theirs[key])
+    summary = (res / story["sources"]["summary"]).read_text(encoding="utf-8")
+    serving = re.search(r", serving rule (\S+), ", summary)
+    check.same(
+        file, "settings", "serving rule", serving[1] if serving else None, "highest-elevation"
+    )
+    ends = [
+        (names.site(d["from"], "city", file), names.site(d["to"], "city", file))
+        for d in story["directions"]
+    ]
+    check.same(file, "-", "directions", ends, CUSTOMER_DIRECTIONS)
+
+
+def check_legs(check: Check, file: str, where: str, lane: dict, rows: list[dict], legs: dict):
+    """The legs of one direction and strategy against the legs CSV (`legs`: its rows by time,
+    direction and strategy), and their sum against the exported delay."""
+    series = lane["legs"]
+    check.same(file, where, "legs fields", sorted(series), sorted(LEGS))
+    cables = bool(rows) and rows[0]["model"] == "realistic"
+    for field in LEGS:
+        values = series.get(field)
+        if field in CABLES and not cables:
+            check.same(file, where, field, values, None)
+            continue
+        if not isinstance(values, list) or len(values) != len(rows):
+            check.differ(file, where, field, values, f"a list of {len(rows)}")
+            continue
+        for k, r in enumerate(rows):
+            engine = legs.get((r["utc"], r["from"], r["to"], r["strategy"]))
+            text = "" if engine is None else engine[field]
+            check.decimal(file, f"{where} step {k}", field, values[k], text)
+    for k, delay in enumerate(lane["delay_ms"]):
+        parts = [(series.get(f) or [])[k : k + 1] for f in LEG_TIMES]
+        times = [p[0] for p in parts if p and p[0] is not None]
+        if delay is None:
+            check.same(file, f"{where} step {k}", "legs without a route", times, [])
+        elif abs(sum(times) - delay) > SUM_TOLERANCE_MS:
+            check.differ(file, f"{where} step {k}", "sum of the legs", sum(times), delay)
+
+
+def check_straight(
+    check: Check, file: str, direction: dict, a: str, b: str, rows, legs: dict, names: Names
+) -> None:
+    """A direction's straight line against every legs row of it, and its exit against the home
+    PoP of every routes row."""
+    where = f"{a} -> {b}"
+    straight = direction["straight"]
+    mine = [e for key, e in legs.items() if key[1:3] == (a, b)]
+    if not mine:
+        check.same(file, where, "straight", straight, None)
+    elif not isinstance(straight, dict):
+        check.differ(file, where, "straight", straight, "an object")
+    else:
+        check.same(file, where, "straight fields", sorted(straight), ["cable_ms", "km", "light_ms"])
+        for e in mine:
+            for key in ("km", "light_ms", "cable_ms"):
+                check.decimal(file, where, f"straight {key}", straight[key], e[f"straight_{key}"])
+    pops = {r["home_pop"] for r in rows if (r["from"], r["to"]) == (a, b)}
+    check.same(file, where, "exit", [names.site(direction["exit"], "pop", file)], sorted(pops))
+
+
 def check_route_settings(check: Check, file: str, settings: dict, summary: str) -> None:
     """The settings against the summary's lines that state them."""
     planning = re.search(r"re-plan every (\S+) s, planner (\S+), .*backup (on|off)", summary)
@@ -672,7 +789,9 @@ def check_route(
     names: Names,
     window_start: str,
     window_s: int,
+    legs_of: tuple[str, ...] = (),
 ) -> None:
+    """`legs_of`: the strategies that must have legs; every other one must have none."""
     settings = story["settings"]
     start, duration = settings["start_utc"], settings["duration_s"]
     check.same(file, "-", "run_start_s", story["run_start_s"], after(start, window_start))
@@ -682,18 +801,31 @@ def check_route(
     summary_text = (res / story["sources"]["summary"]).read_text(encoding="utf-8")
     check_route_settings(check, file, settings, summary_text)
     summary = routing_summary(summary_text)
+    legs = {}
+    if "legs" in story["sources"]:
+        engine_legs = rows_of(res / story["sources"]["legs"])
+        legs = {(r["utc"], r["from"], r["to"], r["strategy"]): r for r in engine_legs}
+        ok_rows = sum(r["status"] == "ok" for r in routes)
+        check.same(file, "-", "rows of the legs CSV", len(engine_legs), ok_rows)
+        check.same(file, "-", "distinct rows of the legs CSV", len(legs), ok_rows)
+    check.same(file, "-", "a legs CSV", bool(legs), bool(legs_of))
     by_lane: dict[tuple, list[dict]] = {}
     for r in routes:
         by_lane.setdefault((r["from"], r["to"], r["strategy"]), []).append(r)
     seen = set()
     for d in story["directions"]:
         a, b = names.site(d["from"], "city", file), names.site(d["to"], "city", file)
+        check_straight(check, file, d, a, b, routes, legs, names)
         for strategy, lane in d["strategies"].items():
             where = f"{a} -> {b} {strategy}"
             seen.add((a, b, strategy))
             rows = sorted(by_lane.get((a, b, strategy), []), key=lambda r: after(r["utc"], start))
             check.same(file, where, "steps", len(lane["delay_ms"]), len(rows))
             check.same(file, where, "steps of the run", len(rows), duration + 1)
+            if strategy in legs_of and isinstance(lane["legs"], dict):
+                check_legs(check, file, where, lane, rows, legs)
+            else:
+                check.same(file, where, "legs", lane["legs"] is not None, strategy in legs_of)
             expected_intervals = []
             for k, r in enumerate(rows):
                 t = after(r["utc"], start)
@@ -850,6 +982,45 @@ def inside(check: Check, file: str, where: str, start_s, duration_s, window_s: i
         )
 
 
+def check_before(
+    check: Check, sc: dict, src: dict, failures_routes: list[dict], ends: tuple, names: Names
+) -> None:
+    """The path in the last whole second before the failure: its numbers against the routing
+    program's CSVs, and that program's path against the baseline lane."""
+    file, where, before = "story-failure.json", f"{sc['scenario']} before", sc["before"]
+    at_s = before["at_s"]
+    last = math.ceil(sc["failure_s"]) - 1
+    check.same(file, where, "at_s", at_s, last)
+
+    def rows_at(rows: list[dict]) -> list[dict]:
+        return [
+            r
+            for r in rows
+            if after(r["utc"], sc["start_utc"]) == at_s and (r["from"], r["to"]) == ends
+        ]
+
+    route = rows_at(rows_of(src["before_routes"]))
+    legs = rows_at(rows_of(src["before_legs"]))
+    baseline = rows_at([r for r in failures_routes if r["reaction"] == "baseline"])
+    if not len(route) == len(legs) == len(baseline) == 1:
+        found = [len(route), len(legs), len(baseline)]
+        check.differ(file, where, "routes, legs and baseline rows", found, [1, 1, 1])
+        return
+    for key in ("status", "route", "gateway", "home_pop", "one_way_ms", "serving_norad_cat_id"):
+        check.same(file, where, f"{key} against the baseline", route[0][key], baseline[0][key])
+    check.decimal(file, where, "one_way_ms", before["one_way_ms"], baseline[0]["one_way_ms"])
+    check.same(file, where, "legs fields", sorted(before["legs"]), sorted(LEGS))
+    for key in LEGS:
+        check.decimal(file, where, key, before["legs"].get(key), legs[0][key])
+    total = sum(before["legs"].get(k) or 0.0 for k in LEG_TIMES)
+    if not abs(total - before["one_way_ms"]) <= SUM_TOLERANCE_MS:
+        check.differ(file, where, "sum of the legs", total, before["one_way_ms"])
+    # The state the lane is drawn in at that second is the one these numbers belong to.
+    held = [x for x in sc["lanes"]["baseline"] if x[0] <= at_s < x[1]]
+    drawn = [(names.route(x[6], file), names.site(x[8], "gateway", file)) for x in held]
+    check.same(file, where, "baseline lane", drawn, [(route[0]["route"], route[0]["gateway"])])
+
+
 def check_failure(
     check: Check,
     story: dict,
@@ -918,6 +1089,7 @@ def check_failure(
             names.site(sc["home_pop"], "pop", file),
             pops.pop() if len(pops) == 1 else sorted(pops),
         )
+        check_before(check, sc, src, routes, (a, b), names)
         measures = {r["reaction"]: r for r in rows_of(src["measures"])}
         check.same(file, where, "measures reactions", sorted(sc["measures"]), sorted(measures))
         run = sc["context"]["this_run"]
@@ -1185,9 +1357,23 @@ def main(argv: list[str]) -> int:
         )
     route, landing = route_story(check, load), load("story-try.json")
     check_route(check, "story-route.json", route, res, names, window_start, window_s)
-    check_route(check, "story-try.json", landing, res, names, window_start, window_s)
+    check_route(
+        check, "story-try.json", landing, res, names, window_start, window_s, ("lowest-delay",)
+    )
     check_try(check, landing, route, window_s)
-    check_engine(check, args.data, manifest, landing, args.engine)
+    customer = load("story-customer.json")
+    check_route(
+        check,
+        "story-customer.json",
+        customer,
+        res,
+        names,
+        window_start,
+        window_s,
+        ("lowest-delay",),
+    )
+    check_customer(check, customer, landing, res, names)
+    check_engine(check, args.data, manifest, landing, customer, args.engine)
     if "places.json" not in {f["path"] for f in manifest["files"]}:
         check.differ("manifest.json", "files", "places.json", "missing", "listed")
     same_bytes(check, args.data, "places.json", PLACES)

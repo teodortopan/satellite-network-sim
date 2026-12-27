@@ -10,6 +10,7 @@ import { DataError } from '../data/check';
 import type { DataSource } from '../data/loader';
 import type { FromWorker, InitMessage, RunMessage } from './protocol';
 import type { EnginePoint, EngineResult } from './run';
+import type { EngineModel } from './settings';
 
 export interface EngineRun {
   from: EnginePoint;
@@ -17,12 +18,15 @@ export interface EngineRun {
   start_utc: string;
   duration_s: number;
   strategies: readonly string[];
+  /** Default: best-case. */
+  model?: EngineModel;
 }
 
 /** 'loading': the files are downloading (the first run only); 'running': the program steps. */
 export type EnginePhase = 'loading' | 'running';
 
-export type EngineFailureKind = 'download' | 'request' | 'failed';
+/** 'no-service': a realistic run from a place without an exit point; the message names it. */
+export type EngineFailureKind = 'download' | 'request' | 'no-service' | 'failed';
 
 /** Why a run gave no result. `cancelled` is not a failure: a newer request replaced it. */
 export class EngineFailure extends Error {
@@ -58,8 +62,8 @@ export function engineSupported(): boolean {
 /** What a run tells while it goes on. */
 export interface EngineEvents {
   onProgress: (phase: EnginePhase, fraction: number) => void;
-  /** The routes CSV of the first `steps` steps (run.ts onRows). */
-  onRows?: (routesCsv: string, steps: number) => void;
+  /** The routes CSV of the first `steps` steps, and their legs (run.ts onRows). */
+  onRows?: (routesCsv: string, steps: number, legsCsv: string) => void;
 }
 
 interface Pending extends EngineEvents {
@@ -99,7 +103,7 @@ export class EngineClient {
       if (this.pending?.id !== id) return await result;
       onProgress('running', 0);
       const worker = this.workerFor(init);
-      const message: RunMessage = { type: 'run', id, ...request, strategies: [...request.strategies] };
+      const message: RunMessage = { type: 'run', id, ...request, strategies: [...request.strategies], model: request.model ?? 'best-case' };
       worker.postMessage(message);
     } catch (error) {
       this.settle(id, (p) => {
@@ -180,7 +184,7 @@ export class EngineClient {
       if (m.type === 'progress') {
         if (this.pending?.id === m.id) this.pending.onProgress('running', m.total > 0 ? m.done / m.total : 0);
       } else if (m.type === 'rows') {
-        if (this.pending?.id === m.id) this.pending.onRows?.(m.routesCsv, m.steps);
+        if (this.pending?.id === m.id) this.pending.onRows?.(m.routesCsv, m.steps, m.legsCsv);
       } else if (m.type === 'result') {
         this.settle(m.id, (p) => p.resolve(m.result));
       } else {

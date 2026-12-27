@@ -103,9 +103,11 @@ struct RunStatistics {
   std::vector<std::vector<double>> ideal_ms;
   /// Sorted as the drops CSV.
   std::vector<DropEvent> drop_events;
+  /// Ok rows whose legs do not add up to their delay (legs_add_up); 0 when no legs are written.
+  std::size_t legs_not_adding_up = 0;
 
   [[nodiscard]] bool passed() const noexcept {
-    return physical.total() == 0 && routes.total() == 0;
+    return physical.total() == 0 && routes.total() == 0 && legs_not_adding_up == 0;
   }
 };
 
@@ -146,23 +148,28 @@ void append_route_columns(std::string& line, const PreparedRun& run, const Graph
                           std::string_view time_text, std::string_view strategy_name,
                           const RouteRow& row);
 
-/// Steps through the run once for every strategy and writes the routes CSV.
+/// Steps through the run once for every strategy and writes the routes CSV and, if `legs` is
+/// given, the legs CSV (kLegsColumns), checking that every row's legs add up to its delay. The
+/// routes CSV and the statistics are the same with and without it. A step's legs are written and
+/// flushed before its routes, so whoever reads both files while the program runs finds the legs
+/// of every route it finds.
 [[nodiscard]] RunOutcome write_routes(const PreparedRun& run, std::ostream& csv,
-                                      const RunHooks& hooks = {});
+                                      const RunHooks& hooks = {}, std::ostream* legs = nullptr);
 
 /// Writes the drops CSV. Returns false if the stream fails.
 bool write_drops(const PreparedRun& run, const RunStatistics& stats, std::ostream& csv);
 
-/// The human-readable summary without its last line ("  checks: PASSED" or "FAILED").
+/// The human-readable summary without its last line ("  checks: PASSED" or "FAILED"). It names
+/// the legs only when some do not add up.
 void write_summary_body(const PreparedRun& run, const RunStatistics& stats, std::ostream& out);
 
 /// Writes the human-readable summary: write_summary_body, then the checks line.
 void write_summary(const PreparedRun& run, const RunStatistics& stats, std::ostream& out);
 
 /// The whole program: parses `args`, prepares, writes the routes CSV to --out (or `out` for
-/// "-"), the drops CSV to --drops-out, the summary to `out` (to `err` when the CSV goes to
-/// `out`), messages to `err`. Returns 0 on success, 1 if a check fails, 2 for invalid
-/// arguments or inputs, or output that cannot be written.
+/// "-"), the drops CSV to --drops-out, the legs CSV to --legs-out, the summary to `out` (to `err`
+/// when the CSV goes to `out`), messages to `err`. Returns 0 on success, 1 if a check fails, 2 for
+/// invalid arguments or inputs, or output that cannot be written.
 [[nodiscard]] int run_main(std::span<const std::string_view> args, std::ostream& out,
                            std::ostream& err, const RunHooks& hooks = {});
 

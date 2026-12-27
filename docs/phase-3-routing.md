@@ -320,6 +320,7 @@ a link file, endpoint model, the limits of Phase 2, and:
 | `--links-file`, `--links-out` | Read the laser links from a file instead of planning them; write the links used |
 | `--directions` | `both` (default), or `forward`: only each pair's from-to (Hypatia's one direction per pair) |
 | `--drops-out` | The drops CSV; not written without it |
+| `--legs-out` | The legs CSV (since Phase 7); not written without it |
 
 One run steps through time once and evaluates every listed strategy, since propagating the
 satellites is the expensive part.
@@ -332,6 +333,13 @@ Output:
   step, and the backup delay at re-plan instants.
 - **Drops CSV,** one row per drop event: start, length, cities, strategy, cause, the
   satellite, link or site responsible.
+- **Legs CSV,** one row per routes row with a route, in the same order: the length and time of
+  each part of the path (up, all lasers, down and, in the realistic model, the cables from the
+  gateway to the home PoP and on to the destination), the height of the first and last
+  satellite, and the great circle between the two cities with light's time over it in a vacuum
+  and in a cable. The hop delay is in the times, once up, once per laser link and once down.
+  The parts are worked out again from the positions and must add up to the row's delay within
+  1e-9 ms, or the run fails its checks. Columns: `apps/routing/legs.hpp`.
 - **Summary:** the Phase 2 counts, the measures of 4.7, and the checks of 6.1.
 
 Exit status: 0, 1 if any check of 6.1 fails, 2 for bad arguments or inputs (also for output

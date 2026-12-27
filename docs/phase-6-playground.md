@@ -66,9 +66,11 @@ proof, and it is part of the check.
   them and lets the clock play up to the last one known. The table of numbers waits for the
   end. If the run fails or is cancelled, the route shown before it comes back.
 - The two places are written into a one-pair cities file with country and region `ZZ`, as
-  Hypatia's cities are. The realistic model is not offered: it needs a home PoP, which
-  comes from SpaceX's address feed by country, region and city name, and a free point has
-  none.
+  Hypatia's cities are.
+- Since Phase 7 the engine also runs the realistic model between two places. It needs a home
+  PoP for each, which comes from SpaceX's address feed; a listed place has its country code,
+  and gets the PoP of its country nearest to it. A free point without a country, or a country
+  without an address in the feed, is refused by name.
 
 ### 3.3 Choosing the places
 
@@ -96,7 +98,9 @@ The `dashboard` step of the check builds the WebAssembly program and runs it in 
 - **Against the native program.** A run between two free points (64.1 N 21.9 W and 43.1 N
   131.9 E) with the three on-demand strategies must equal the native routing program's
   output for the same arguments: every non-numeric column, the drops file and the summary
-  equal, every number within 1e-9 ms.
+  equal, every number within 1e-9 ms. Since Phase 7 the length and time of every part of the
+  path are compared too (within 1e-6 km and 1e-9 ms), and a second pair of points runs in the
+  realistic model.
 - **While the run goes on** (Phase 7). In every run above, the rows handed over before the end
   must be the beginning of the final routes CSV, and the page's reading of unfinished rows must
   equal the saved story, what broke and the summary aside.
@@ -164,6 +168,6 @@ The story ids of Phase 5 (`#failure`, `#route`, `#constellation`, `#resilience`)
 ## 6. Out of scope
 
 - A server, accounts, or data that changes after the deploy.
-- The realistic model, other laser patterns, and failures in an on-demand run.
+- Other laser patterns, and failures in an on-demand run (the realistic model came in Phase 7).
 - Today's satellites: an on-demand run uses the snapshot of Phases 1 to 5.
 - Traffic load, congestion and packet loss, as in every earlier phase.

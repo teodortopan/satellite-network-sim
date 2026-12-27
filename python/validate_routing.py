@@ -33,11 +33,22 @@ the program:
               that lasers join, north head first, then north tail; the shortest path through
               it), the `start` planner; drops and their causes (4.6); the change counts of
               4.7.
+  legs        the length and time of each part of every ok route (--legs-out): up, lasers and
+              down between this model's positions, the cables and the straight line as great
+              circles by the vector formula (the program uses the sine and cosine formula) on a
+              sphere of the ellipsoid's mean radius (2a + b) / 3 at 1.98 times light's time,
+              heights by iteration (the program uses a closed form). The route is the model's in
+              the best case.
+  customer    the one realistic case. This model has no gateway choice, so it takes the
+              program's own route, gateway and home PoP for each row and works out the legs and
+              their sum itself, from the coordinates in the ground files.
 
 Agreement required (exit 1 otherwise), every row of every case: status, drop cause, the
 route (every satellite, in order), laser hops, first and last satellite, plan, one-way and
-ideal delay within TOLERANCE_MS; and per direction and strategy the summary's counts of bad
-changes, delay increases, breaks and recoveries.
+ideal delay within TOLERANCE_MS; every leg's time within TOLERANCE_MS and length and height
+within TOLERANCE_KM; and per direction and strategy the summary's counts of bad changes, delay
+increases, breaks and recoveries. For the customer case: the legs, and their sum against the
+one-way delay.
 
 Cases (all on committed inputs; CASES below):
   hypatia      Hypatia's shell and link file, --max-ground-range-km 1089.686, the cities of
@@ -47,6 +58,10 @@ Cases (all on committed inputs; CASES below):
                every 5 s (routes held between plans, so held routes break and drop).
   hypatia-0.1s Hypatia's setup as reproduced (6.3): 100 ms steps, lowest-delay every step,
                --directions forward, Hypatia's first 10 cities (45 pairs), 10 s.
+  customer     Hypatia's shell and link file, the realistic model with --serving
+               highest-elevation, --max-ground-range-km 1089.686, --hop-delay-ms 1.012, the
+               cities of data/ground/cities.json both ways, 60 s at 1 s, lowest-delay every
+               15 s. Legs only.
 
 Usage (inside the CI image):
 
@@ -94,6 +109,11 @@ VIEW_HORIZON_NS = 900 * st.NS_PER_S  # Spec 4.4.
 # 0.3 mm of path. A different link, satellite or ground link changes a delay by 0.01 ms or
 # more.
 TOLERANCE_MS = 1e-9
+# The length light covers in TOLERANCE_MS (0.3 mm), so a leg's length is held as tightly as its
+# time.
+TOLERANCE_KM = TOLERANCE_MS / 1e3 * C_KM_S
+MEAN_RADIUS_KM = WGS84_A_KM * (1.0 - WGS84_F / 3.0)
+FIBRE_FACTOR = 1.98
 # This model's ITRF positions against Skyfield's: the same model reached by another route.
 # Phase 1 measured 0.43 mm in 2026, all of it Skyfield's TIO locator, which is zero at J2000.
 POSITION_CHECK_M = 1e-3
@@ -117,6 +137,7 @@ class Case:
     hop_delay_ms: float = 0.0
     forward_only: bool = False
     start: str = "2000-01-01T00:00:00"
+    realistic: bool = False
 
     def program_options(self) -> list[str]:
         options = [
@@ -134,7 +155,11 @@ class Case:
             repr(self.hop_delay_ms),
             "--directions",
             "forward" if self.forward_only else "both",
+            "--model",
+            "realistic" if self.realistic else "best-case",
         ]
+        if self.realistic:
+            options += ["--serving", "highest-elevation"]
         if self.max_range_km is not None:
             options += ["--max-ground-range-km", repr(self.max_range_km)]
         if self.min_elevation_deg is not None:
@@ -164,6 +189,17 @@ CASES = [
         ("lowest-delay",),
         max_range_km=HYPATIA_RANGE_KM,
         forward_only=True,
+    ),
+    Case(
+        "customer",
+        ideal.HYPATIA,
+        60 * S,
+        S,
+        15 * S,
+        ("lowest-delay",),
+        max_range_km=HYPATIA_RANGE_KM,
+        hop_delay_ms=1.012,
+        realistic=True,
     ),
 ]
 # By hand only (about a minute): the whole Bariloche reproduction run of 6.3, which
@@ -671,7 +707,14 @@ def hypatia_changes(routes: list[tuple[int, ...]]) -> int:
 # ---------------------------------------------------------------------------------------
 # The program.
 # ---------------------------------------------------------------------------------------
+def read_rows(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
 def run_routing(exe: Path, snapshot: Path, ground: Path, cities: Path, case: Case, out: Path):
+    """The program's summary, routes rows and legs rows."""
+    legs = out.with_suffix(".legs.csv")
     command = [
         str(exe),
         "--snapshot",
@@ -682,14 +725,14 @@ def run_routing(exe: Path, snapshot: Path, ground: Path, cities: Path, case: Cas
         str(cities),
         "--pattern",
         "plus-grid",
-        "--model",
-        "best-case",
         "--shells-file",
         str(snapshot / ideal.SHELLS_FILE),
         "--links-file",
         str(snapshot / ideal.LINKS_FILE),
         "--out",
         str(out),
+        "--legs-out",
+        str(legs),
         *case.program_options(),
     ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -697,8 +740,7 @@ def run_routing(exe: Path, snapshot: Path, ground: Path, cities: Path, case: Cas
         raise SystemExit(
             f"error: routing exited with {result.returncode}\n{result.stdout}{result.stderr}"
         )
-    with out.open(newline="", encoding="utf-8") as f:
-        return result.stdout, list(csv.DictReader(f))
+    return result.stdout, read_rows(out), read_rows(legs)
 
 
 _DIRECTION = re.compile(r"^    (.+) -> (.+) \((study|validation), ")
@@ -772,6 +814,149 @@ def compare(case: Case, program_rows, model_rows, times, summary, sat_ids) -> li
     return problems
 
 
+# ---------------------------------------------------------------------------------------
+# The legs.
+# ---------------------------------------------------------------------------------------
+def surface_km(a: City, b: City) -> float:
+    """The great circle from a to b on the sphere of the mean radius: the angle between the two
+    directions, latitude and longitude taken as the sphere's."""
+    cross = np.linalg.norm(np.cross(a.up, b.up))
+    return MEAN_RADIUS_KM * math.atan2(float(cross), float(a.up @ b.up))
+
+
+def height_km(position: np.ndarray) -> float:
+    """Height above the WGS-84 ellipsoid, by iterating the latitude (not for the poles)."""
+    e2 = WGS84_F * (2.0 - WGS84_F)
+    x, y, z = (float(v) for v in position)
+    p = math.hypot(x, y)
+    phi = math.atan2(z, p)
+    for _ in range(50):
+        n = WGS84_A_KM / math.sqrt(1.0 - e2 * math.sin(phi) ** 2)
+        phi = math.atan2(z + e2 * n * math.sin(phi), p)
+    n = WGS84_A_KM / math.sqrt(1.0 - e2 * math.sin(phi) ** 2)
+    # Whichever of the two forms does not divide by a small number.
+    if abs(phi) < math.pi / 4.0:
+        return p / math.cos(phi) - n
+    return z / math.sin(phi) - n * (1.0 - e2)
+
+
+def model_legs(
+    sats_km: np.ndarray,
+    route: list[int],
+    src: City,
+    landing: City,
+    exit_pop: City | None,
+    dst: City,
+    hop_ms: float,
+) -> dict[str, float | None]:
+    """One legs row but its keys. `landing` is the gateway, or `dst` in the best case."""
+    ms_per_km = 1e3 / C_KM_S
+    up = float(np.linalg.norm(sats_km[route[0]] - src.position_km))
+    down = float(np.linalg.norm(sats_km[route[-1]] - landing.position_km))
+    lasers = [float(np.linalg.norm(sats_km[a] - sats_km[b])) for a, b in itertools.pairwise(route)]
+    cables = (
+        (None, None)
+        if exit_pop is None
+        else (surface_km(landing, exit_pop), surface_km(exit_pop, dst))
+    )
+    fibre = [None if km is None else km * FIBRE_FACTOR * ms_per_km for km in cables]
+    straight = surface_km(src, dst)
+    return {
+        "up_km": up,
+        "up_ms": up * ms_per_km + hop_ms,
+        "lasers_km": sum(lasers),
+        "lasers_ms": sum(lasers) * ms_per_km + len(lasers) * hop_ms,
+        "down_km": down,
+        "down_ms": down * ms_per_km + hop_ms,
+        "cable_to_exit_km": cables[0],
+        "cable_to_exit_ms": fibre[0],
+        "cable_from_exit_km": cables[1],
+        "cable_from_exit_ms": fibre[1],
+        "first_height_km": height_km(sats_km[route[0]]),
+        "last_height_km": height_km(sats_km[route[-1]]),
+        "straight_km": straight,
+        "straight_light_ms": straight * ms_per_km,
+        "straight_cable_ms": straight * FIBRE_FACTOR * ms_per_km,
+    }
+
+
+LEG_KEYS = ("utc", "from", "to", "model", "strategy")
+SUMMED_LEGS = ("up_ms", "lasers_ms", "down_ms", "cable_to_exit_ms", "cable_from_exit_ms")
+
+
+def ground_sites(ground: Path) -> tuple[dict[str, City], dict[str, City]]:
+    """Every gateway by name and every PoP by code, from the ground files."""
+
+    def read(name: str) -> list[dict]:
+        with (ground / name).open(encoding="utf-8") as f:
+            return json.load(f)
+
+    gateways = read("gateways.json") + read("assumed_gateways.json")
+    return (
+        {g["name"]: City(g["name"], g["lat"], g["lon"]) for g in gateways},
+        {p["code"]: City(p["code"], p["lat"], p["lon"]) for p in read("pop_codes.json")},
+    )
+
+
+def compare_legs(
+    case: Case, program_rows, legs_rows, times, cities, positions, sat_ids, ground
+) -> list[str]:
+    """The legs CSV against this model's legs of the routes in the routes CSV (which `compare` has
+    held to the model's own in the best case)."""
+    ok = [r for r in program_rows if r["status"] == "ok"]
+    if [tuple(r[c] for c in LEG_KEYS) for r in ok] != [
+        tuple(r[c] for c in LEG_KEYS) for r in legs_rows
+    ]:
+        return [f"{case.name}: the legs CSV does not have one row per ok row, in the same order"]
+    if not ok:
+        return [f"{case.name}: no row has a route, so no leg was checked"]
+    problems = []
+    by_time = {t.unix_ns: k for k, t in enumerate(times)}
+    index = {x: i for i, x in enumerate(sat_ids)}
+    gateways, pops = ground_sites(ground) if case.realistic else ({}, {})
+    exits: dict[str, set[str]] = {}
+    largest = {"ms": 0.0, "km": 0.0}
+    for r, legs in zip(ok, legs_rows, strict=True):
+        dst = cities[r["to"]]
+        want = model_legs(
+            positions[by_time[st.parse_utc(r["utc"]).unix_ns]],
+            [index[int(x)] for x in r["route"].split()],
+            cities[r["from"]],
+            gateways[r["gateway"]] if case.realistic else dst,
+            pops[r["home_pop"]] if case.realistic else None,
+            dst,
+            case.hop_delay_ms,
+        )
+        exits.setdefault(r["from"], set()).add(r["home_pop"])
+        where = f"{case.name} {r['utc']} {r['from']} -> {r['to']} {r['strategy']}"
+        if set(legs) != {*LEG_KEYS, *want}:
+            return [f"{case.name}: the legs CSV has the columns {sorted(legs)}"]
+        for column, value in want.items():
+            if (legs[column] == "") != (value is None):
+                problems.append(f"{where}: {column} {legs[column]!r}, model {value}")
+            elif value is not None:
+                unit = column[-2:]
+                diff = abs(float(legs[column]) - value)
+                largest[unit] = max(largest[unit], diff)
+                # Written so that NaN is a problem.
+                if not diff <= (TOLERANCE_MS if unit == "ms" else TOLERANCE_KM):
+                    problems.append(f"{where}: {column} {legs[column]}, model {value}")
+        total = sum(want[c] or 0.0 for c in SUMMED_LEGS)
+        if not abs(total - float(r["one_way_ms"])) <= TOLERANCE_MS:
+            problems.append(f"{where}: one-way {r['one_way_ms']} ms, the model's legs {total}")
+    problems += [
+        f"{case.name}: {name} has several home PoPs, {sorted(codes)}"
+        for name, codes in exits.items()
+        if len(codes) != 1
+    ]
+    print(
+        f"  legs of {len(ok)} routes, program against model: largest difference "
+        f"{largest['ms']:.2e} ms (tolerance {TOLERANCE_MS:.0e} ms), {largest['km']:.2e} km "
+        f"(tolerance {TOLERANCE_KM:.1e} km)"
+    )
+    return problems
+
+
 def describe(case: Case, model_rows, times, program_rows) -> None:
     statuses: dict[str, int] = {}
     causes: dict[str, int] = {}
@@ -837,7 +1022,7 @@ def run_case(case: Case, exe: Path, args, work: Path) -> list[str]:
         f"{st.seconds_text(case.duration_ns)} s every {st.seconds_text(case.step_ns)} s, "
         f"re-plan every {st.seconds_text(case.replan_ns)} s, {', '.join(case.strategies)}"
     )
-    summary, program_rows = run_routing(
+    summary, program_rows, legs_rows = run_routing(
         exe, snapshot, args.ground, cities_path, case, work / f"{case.name}.csv"
     )
     if "checks: PASSED" not in summary:
@@ -864,6 +1049,11 @@ def run_case(case: Case, exe: Path, args, work: Path) -> list[str]:
         lines = [line.strip() for line in f if not line.startswith("#")]
     links = np.array([[index[int(x)] for x in line.split(",")] for line in lines[1:]])
 
+    problems += compare_legs(
+        case, program_rows, legs_rows, times[:steps], cities, positions, sat_ids, args.ground
+    )
+    if case.realistic:
+        return problems
     model = Model(case, cities, directions, positions, links)
     model_rows = model.run(steps)
     problems += compare(case, program_rows, model_rows, times[:steps], summary, sat_ids)
@@ -910,8 +1100,8 @@ def main(argv: list[str]) -> int:
             print(f"  {line}", file=sys.stderr)
         return 1
     print(
-        "\nPASS: every row (status, cause, route, plan, delays within 1e-9 ms) and every "
-        "change count agree with the independent model"
+        "\nPASS: every row (status, cause, route, plan, delays within 1e-9 ms), every leg "
+        "of every route and every change count agree with the independent model"
     )
     return 0
 

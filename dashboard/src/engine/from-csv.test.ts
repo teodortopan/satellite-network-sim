@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DROPS_COLUMNS, directionsFromCsv, EngineOutputError, parseCsv, partialDirections, ROUTES_COLUMNS, type EngineOutput, type Lookups, type RunShape } from './from-csv';
+import { DROPS_COLUMNS, directionsFromCsv, EngineOutputError, LEGS_COLUMNS, parseCsv, partialDirections, ROUTES_COLUMNS, type EngineOutput, type Lookups, type RunShape } from './from-csv';
 
 // A hand-made run: A to B and back, one strategy, 6 s (7 steps). Forward: route 101 102 over
 // steps 0-1, a change to 101 103 at 2-3 (through gateway G), a drop at 4-5, 101 103 again at 6.
@@ -20,6 +20,7 @@ const LOOKUPS: Lookups = {
   satellite: (n) => SATS.get(n),
   city: (n) => CITIES.get(n),
   gateway: (n) => GATEWAYS.get(n),
+  pop: (n) => (n === 'lhr' ? 3 : undefined),
 };
 const SHAPE: RunShape = {
   directions: [
@@ -52,6 +53,25 @@ function routeRow(k: number, from: string, to: string, ok: boolean, route = '', 
     gateway,
   };
   return ROUTES_COLUMNS.map((c) => fields[c] ?? '').join(',');
+}
+
+/**
+ * A legs CSV with a row for every ok row of a routes CSV. Every number tells its column and
+ * step: up_km 1000 + step, up_ms 2000 + step and so on, in LEGS_COLUMNS order; the straight
+ * line has no step in it. Cables only in the realistic model.
+ */
+function legsFor(routesCsv: string): string {
+  const at = (r: string[], c: string): string => r[(ROUTES_COLUMNS as readonly string[]).indexOf(c)] ?? '';
+  const rows = routesCsv
+    .split('\n')
+    .map((line) => line.split(','))
+    .filter((r) => at(r, 'status') === 'ok');
+  const cell = (r: string[], c: (typeof LEGS_COLUMNS)[number], j: number): string => {
+    if (j < 5) return at(r, c);
+    if (c.startsWith('cable_') && at(r, 'model') === 'best-case') return '';
+    return String((j - 4) * 1000 + (c.startsWith('straight_') ? 0 : Number(at(r, 'utc').slice(-2)) - 30));
+  };
+  return [LEGS_COLUMNS.join(','), ...rows.map((r) => LEGS_COLUMNS.map((c, j) => cell(r, c, j)).join(',')), ''].join('\n');
 }
 
 function dropRow(k: number, length: number, from: string, to: string, element: Record<string, string>): string {
@@ -106,16 +126,19 @@ function output(): EngineOutput {
     '  checks: PASSED',
     '',
   ].join('\n');
+  const routesCsv = `${ROUTES_COLUMNS.join(',')}\n${rows.join('\n')}\n`;
   return {
-    routesCsv: `${ROUTES_COLUMNS.join(',')}\n${rows.join('\n')}\n`,
+    routesCsv,
+    legsCsv: legsFor(routesCsv),
     dropsCsv: `${DROPS_COLUMNS.join(',')}\n${drops.join('\n')}\n`,
     summary,
   };
 }
 
-function problem(out: EngineOutput, shape: RunShape = SHAPE, lookups: Lookups = LOOKUPS): string {
+/** What a run is refused for; its legs are those of its routes unless `legsCsv` is given. */
+function problem(out: EngineOutput, shape: RunShape = SHAPE, legsCsv = legsFor(out.routesCsv)): string {
   try {
-    directionsFromCsv(out, shape, lookups);
+    directionsFromCsv({ ...out, legsCsv }, shape, LOOKUPS);
   } catch (error) {
     if (error instanceof EngineOutputError) return error.message;
     throw error;
@@ -129,7 +152,7 @@ describe('the first part of a run that goes on', () => {
 
   it('is the beginning of the whole run, without what broke and without a summary', () => {
     const whole = directionsFromCsv(output(), SHAPE, LOOKUPS);
-    const part = partialDirections(first(7), SHAPE, LOOKUPS);
+    const part = partialDirections(first(7), output().legsCsv, SHAPE, LOOKUPS);
     expect(part?.knownUntil_s).toBe(6);
     part?.directions.forEach((d, i) => {
       const a = d.strategies['lowest-delay'];
@@ -137,18 +160,28 @@ describe('the first part of a run that goes on', () => {
       expect([d.from, d.to, a?.intervals, a?.delay_ms]).toEqual([whole[i]?.from, whole[i]?.to, b?.intervals, b?.delay_ms]);
       expect(a?.drops).toEqual(b?.drops.map((x) => ({ ...x, element: null })));
       expect(a?.summary).toBeNull();
+      expect([d.straight, d.exit, a?.legs]).toEqual([whole[i]?.straight, whole[i]?.exit, b?.legs]);
     });
+  });
+
+  it('cuts the legs with the steps, and needs those of its own rows only', () => {
+    // The legs file is a step ahead of the routes, as it can be while the program runs.
+    const part = partialDirections(first(5), legsFor(first(6)), SHAPE, LOOKUPS);
+    expect(part?.knownUntil_s).toBe(3);
+    expect(part?.directions[0]?.strategies['lowest-delay']?.legs?.up_km).toEqual([1000, 1001, 1002, 1003]);
+    expect(part?.directions[1]?.strategies['lowest-delay']?.legs?.up_km).toEqual([1000, 1001, 1002, 1003]);
+    expect(() => partialDirections(first(5), legsFor(first(2)), SHAPE, LOOKUPS)).toThrow('legs CSV: has no row for 2026-11-18T21:30:32 A -> B lowest-delay');
   });
 
   it('stops before a break whose end is not known, in both directions', () => {
     for (const steps of [4, 5, 6]) {
-      const part = partialDirections(first(steps), SHAPE, LOOKUPS);
+      const part = partialDirections(first(steps), legsFor(first(steps)), SHAPE, LOOKUPS);
       expect(part?.knownUntil_s, `${steps} steps`).toBe(3);
       for (const d of part?.directions ?? []) expect(d.strategies['lowest-delay']?.delay_ms).toHaveLength(4);
       expect(part?.directions[0]?.strategies['lowest-delay']?.drops).toEqual([]);
       expect(part?.directions[0]?.strategies['lowest-delay']?.intervals).toHaveLength(2);
     }
-    expect(partialDirections(first(3), SHAPE, LOOKUPS)?.knownUntil_s).toBe(2);
+    expect(partialDirections(first(3), legsFor(first(3)), SHAPE, LOOKUPS)?.knownUntil_s).toBe(2);
   });
 
   it('stops before both breaks when they overlap', () => {
@@ -158,15 +191,16 @@ describe('the first part of a run that goes on', () => {
       routeRow(k, 'A', 'B', k === 0 || k === 3, '101 102', '', '20'),
       routeRow(k, 'B', 'A', k < 2 || k === 5, '201', '', '30'),
     ]);
-    const part = partialDirections(`${ROUTES_COLUMNS.join(',')}\n${rows.join('\n')}\n`, SHAPE, LOOKUPS);
+    const csv = `${ROUTES_COLUMNS.join(',')}\n${rows.join('\n')}\n`;
+    const part = partialDirections(csv, legsFor(csv), SHAPE, LOOKUPS);
     expect(part?.knownUntil_s).toBe(0);
     expect(part?.directions.map((d) => d.strategies['lowest-delay']?.drops)).toEqual([[], []]);
   });
 
   it('is nothing while there is no route yet, and is refused like the whole when it is wrong', () => {
     const lost = `${ROUTES_COLUMNS.join(',')}\n${[0, 1].map((k) => `${routeRow(k, 'A', 'B', false)}\n${routeRow(k, 'B', 'A', true, '201', '', '30')}\n`).join('')}`;
-    expect(partialDirections(lost, SHAPE, LOOKUPS)).toBeNull();
-    expect(() => partialDirections(first(3).replace('101 103', '101 999'), SHAPE, LOOKUPS)).toThrow(/satellite 999 is not in the exported files/);
+    expect(partialDirections(lost, legsFor(lost), SHAPE, LOOKUPS)).toBeNull();
+    expect(() => partialDirections(first(3).replace('101 103', '101 999'), legsFor(first(3)), SHAPE, LOOKUPS)).toThrow(/satellite 999 is not in the exported files/);
   });
 });
 
@@ -204,6 +238,65 @@ describe('the engine output as route story directions', () => {
     expect(back?.summary?.no_route_s).toEqual({});
   });
 
+  it('give the legs at every step, null without a route, and no cables in the best case', () => {
+    const [ab, ba] = directionsFromCsv(output(), SHAPE, LOOKUPS);
+    const steps = (thousands: number): (number | null)[] => [0, 1, 2, 3, null, null, 6].map((k) => (k === null ? null : thousands * 1000 + k));
+    expect(ab?.strategies['lowest-delay']?.legs).toEqual({
+      up_km: steps(1),
+      up_ms: steps(2),
+      lasers_km: steps(3),
+      lasers_ms: steps(4),
+      down_km: steps(5),
+      down_ms: steps(6),
+      cable_to_exit_km: null,
+      cable_to_exit_ms: null,
+      cable_from_exit_km: null,
+      cable_from_exit_ms: null,
+      first_height_km: steps(11),
+      last_height_km: steps(12),
+    });
+    expect(ab?.straight).toEqual({ km: 13000, light_ms: 14000, cable_ms: 15000 });
+    expect(ab?.exit).toBeNull();
+    expect(ba?.strategies['lowest-delay']?.legs?.up_km).toEqual([1000, 1001, 1002, 1003, 1004, 1005, 1006]);
+  });
+
+  /** The same run in the realistic model, from a home PoP. */
+  function realistic(pop = 'lhr'): EngineOutput {
+    const out = output();
+    out.routesCsv = out.routesCsv
+      .split('\n')
+      .map((line, k) => (k === 0 || line === '' ? line : line.replace('best-case', 'realistic').replace(/,,$/, `${pop},,`)))
+      .join('\n');
+    out.legsCsv = legsFor(out.routesCsv);
+    return out;
+  }
+
+  it('give the cables and the exit in the realistic model', () => {
+    const [ab] = directionsFromCsv(realistic(), SHAPE, LOOKUPS);
+    const legs = ab?.strategies['lowest-delay']?.legs;
+    expect(legs?.cable_to_exit_km).toEqual([7000, 7001, 7002, 7003, null, null, 7006]);
+    expect(legs?.cable_to_exit_ms?.[1]).toBe(8001);
+    expect(legs?.cable_from_exit_km?.[1]).toBe(9001);
+    expect(legs?.cable_from_exit_ms).toEqual([10000, 10001, 10002, 10003, null, null, 10006]);
+    expect(ab?.exit).toBe(3);
+  });
+
+  it('refuse an exit that is unknown or changes, and legs that are not the routes\'', () => {
+    expect(problem(realistic('xyz'))).toBe('routes CSV, A -> B: PoP xyz is not in the exported files');
+    const two = realistic();
+    two.routesCsv = two.routesCsv.replace('lhr', 'fra');
+    expect(problem(two)).toBe('routes CSV, A -> B: has several home PoPs');
+    const { legsCsv } = output();
+    const lines = legsCsv.split('\n');
+    expect(problem(output(), SHAPE, [...lines.slice(0, -2), ''].join('\n'))).toMatch(/^legs CSV: has no row for 2026-11-18T21:30:36 B -> A/);
+    expect(problem(output(), SHAPE, `${legsCsv}${lines[1] ?? ''}\n`)).toBe('legs CSV: has 13 rows, expected 12');
+    const swapped = [lines[0], lines[2], lines[1], ...lines.slice(3)].join('\n');
+    expect(problem(output(), SHAPE, swapped)).toBe('legs CSV, row 1: is not that of 2026-11-18T21:30:30 A -> B lowest-delay');
+    expect(problem(output(), SHAPE, legsCsv.replace('up_km', 'up'))).toMatch(/^legs CSV, header: is /);
+    expect(problem(output(), SHAPE, legsCsv.replace(',1000,', ',nan,'))).toBe('legs CSV, A -> B lowest-delay step 0: up_km "nan" is not a number');
+    expect(problem(output(), SHAPE, legsCsv.replace(',,,,', ',5,,,'))).toBe('legs CSV, A -> B lowest-delay: cable_to_exit_km is not empty in the best case');
+  });
+
   it('read every kind of drop element', () => {
     const out = output();
     const element = (e: Record<string, string>): unknown => {
@@ -226,6 +319,7 @@ describe('the engine output as route story directions', () => {
     const out = output();
     // Step 3 back to 101 102: three intervals before the drop.
     out.routesCsv = out.routesCsv.replace(routeRow(3, 'A', 'B', true, '101 103', 'G', '21.125'), routeRow(3, 'A', 'B', true, '101 102', '', '21.125'));
+    out.legsCsv = legsFor(out.routesCsv);
     const run = directionsFromCsv(out, SHAPE, LOOKUPS)[0]?.strategies['lowest-delay'];
     expect(run?.intervals.map((i) => [i.first_s, i.last_s])).toEqual([
       [0, 1],
@@ -239,6 +333,7 @@ describe('the engine output as route story directions', () => {
     const out = output();
     // Step 5 back on 101 103: the drop is step 4 alone, and 101 103 spans 2-3, then 5-6.
     out.routesCsv = out.routesCsv.replace(routeRow(5, 'A', 'B', false), routeRow(5, 'A', 'B', true, '101 103', 'G', '21.25'));
+    out.legsCsv = legsFor(out.routesCsv);
     const run = directionsFromCsv(out, SHAPE, LOOKUPS)[0]?.strategies['lowest-delay'];
     expect(run?.intervals.map((i) => [i.first_s, i.last_s])).toEqual([
       [0, 1],
@@ -289,7 +384,7 @@ describe('the engine output as route story directions', () => {
     end.dropsCsv = end.dropsCsv.trimEnd();
     expect(problem(end)).toBe('drops CSV, line 2: the last line has no line end');
 
-    expect(problem({ routesCsv: '', dropsCsv: '', summary: '' })).toBe('routes CSV: is empty');
+    expect(problem({ routesCsv: '', dropsCsv: '', legsCsv: '', summary: '' })).toBe('routes CSV: is empty');
     expect(problem(output(), { ...SHAPE, strategies: ['keep-until-broken'] })).toMatch(/is not a direction and strategy of the run/);
   });
 });

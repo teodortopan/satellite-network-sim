@@ -25,6 +25,7 @@
 #include "routing/arguments.hpp"
 #include "routing/engine.hpp"
 #include "routing/graph.hpp"
+#include "routing/legs.hpp"
 #include "routing/settings.hpp"
 #include "satsim/ground/distance.hpp"
 #include "satsim/parallel/pool.hpp"
@@ -309,7 +310,8 @@ void keep_forward_directions(PreparedRun& run) {
   run.options.both_directions = false;
 }
 
-RunOutcome write_routes(const PreparedRun& run, std::ostream& csv, const RunHooks& hooks) {
+RunOutcome write_routes(const PreparedRun& run, std::ostream& csv, const RunHooks& hooks,
+                        std::ostream* legs) {
   RunOutcome outcome;
   RunStatistics& stats = outcome.statistics;
   const Options& o = run.options;
@@ -330,7 +332,11 @@ RunOutcome write_routes(const PreparedRun& run, std::ostream& csv, const RunHook
   }
   stats.ideal_ms.resize(run.directions.size());
 
+  const LegMeter meter(run, o.model, o.hop_delay_s, o.fibre_factor);
   write_line(csv, kRoutesColumns);
+  if (legs != nullptr) {
+    write_line(*legs, kLegsColumns);
+  }
   std::vector<RouteRow> rows;
   std::string line;
   for (std::int64_t i = 0; i < run.time_count && csv; ++i) {
@@ -361,6 +367,18 @@ RunOutcome write_routes(const PreparedRun& run, std::ostream& csv, const RunHook
     ++stats.steps;
 
     const std::string time_text = app::format_utc_iso(positions.utc, run.fraction_digits);
+    if (legs != nullptr) {
+      line.clear();
+      for (const RouteRow& row : rows) {
+        if (row.ok) {
+          const RouteLegs found = meter.measure(layout, positions, row);
+          stats.legs_not_adding_up += legs_add_up(found, row) ? 0U : 1U;
+          meter.append_row(line, time_text, strategy_names[row.strategy], row, found);
+        }
+      }
+      legs->write(line.data(), static_cast<std::streamsize>(line.size()));
+      legs->flush();
+    }
     for (const RouteRow& row : rows) {
       if (row.strategy == 0 && row.ideal_s) {
         stats.ideal_ms[row.direction].push_back(*row.ideal_s * kMsPerS);
@@ -376,6 +394,9 @@ RunOutcome write_routes(const PreparedRun& run, std::ostream& csv, const RunHook
   csv.flush();
   if (!csv && !outcome.error) {
     outcome.error = "writing the routes CSV failed";
+  }
+  if (legs != nullptr && !*legs && !outcome.error) {
+    outcome.error = "writing the legs CSV failed";
   }
   stats.routes = engine.checks();
   stats.measures = engine.measures();
@@ -536,6 +557,10 @@ void write_summary_body(const PreparedRun& run, const RunStatistics& stats, std:
       << ", drop_without_cause " << c.drop_without_cause << ", bad_route_shape "
       << c.bad_route_shape << '\n';
   app::write_physical_check_line(out, stats.physical);
+  if (stats.legs_not_adding_up > 0) {
+    out << "  routes whose legs do not add up to their delay (must be 0): "
+        << stats.legs_not_adding_up << '\n';
+  }
   if (o.links_out) {
     out << "  laser links written to " << o.links_out->string() << '\n';
   }
@@ -573,10 +598,19 @@ int run_main(std::span<const std::string_view> args, std::ostream& out, std::ost
       return 2;
     }
   }
+  std::ofstream legs_file;
+  if (options.legs_out) {
+    legs_file.open(*options.legs_out, std::ios::binary | std::ios::trunc);
+    if (!legs_file.is_open()) {
+      err << "routing: cannot open " << options.legs_out->string() << " for writing\n";
+      return 2;
+    }
+  }
+  std::ostream* legs = options.legs_out ? &legs_file : nullptr;
   RunOutcome outcome;
   std::ostream* summary = &out;
   if (options.out == "-") {
-    outcome = write_routes(run, out, hooks);
+    outcome = write_routes(run, out, hooks, legs);
     summary = &err;
   } else {
     std::ofstream file(options.out, std::ios::binary | std::ios::trunc);
@@ -584,14 +618,16 @@ int run_main(std::span<const std::string_view> args, std::ostream& out, std::ost
       err << "routing: cannot open " << options.out << " for writing\n";
       return 2;
     }
-    outcome = write_routes(run, file, hooks);
+    outcome = write_routes(run, file, hooks, legs);
     file.close();
     if (!file && !outcome.error) {
       outcome.error = "writing the routes CSV failed";
     }
   }
   if (outcome.error) {
-    err << "routing: " << *outcome.error << " (" << options.out << ")\n";
+    const bool legs_failed = options.legs_out && !legs_file;
+    err << "routing: " << *outcome.error << " ("
+        << (legs_failed ? options.legs_out->string() : options.out) << ")\n";
     return 2;
   }
   if (options.drops_out) {
@@ -605,7 +641,11 @@ int run_main(std::span<const std::string_view> args, std::ostream& out, std::ost
   if (!outcome.statistics.passed()) {
     err << "routing: checks failed: " << outcome.statistics.routes.total()
         << " route-check violations, " << outcome.statistics.physical.total()
-        << " physical-check violations\n";
+        << " physical-check violations";
+    if (outcome.statistics.legs_not_adding_up > 0) {
+      err << ", " << outcome.statistics.legs_not_adding_up << " routes whose legs do not add up";
+    }
+    err << '\n';
     return 1;
   }
   return 0;

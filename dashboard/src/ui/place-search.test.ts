@@ -5,7 +5,7 @@ import { parsePlaces, type Place } from '../data/places';
 import placesText from '../../../data/ground/places/places.json?raw';
 import { fold, matchKind, placeIndex, placeLabel, searchPlaces } from './place-search';
 
-const place = (name: string, population: number, region = '', country = 'C'): Place => ({ name, region, country, lat_deg: 0, lon_deg: 0, population });
+const place = (name: string, population: number, region = '', country = 'C'): Place => ({ name, region, country, lat_deg: 0, lon_deg: 0, population, countryCode: '' });
 
 describe('folding text for matching', () => {
   it('drops accents and case, and spells out letters that do not decompose', () => {

@@ -1,5 +1,6 @@
 // The saved route runs (dashboard/data-format.md), read and checked: story-try.json, one file
-// with both directions of the landing page's run; and story-route.json, which names one file
+// with both directions of the landing page's run; story-customer.json, the same for what a
+// customer gets (the realistic model); and story-route.json, which names one file
 // per direction (story-route-<n>.json), so a page loads only the direction it shows.
 
 import type { Check, JsonObject } from '../../data/check';
@@ -39,10 +40,40 @@ export interface RouteSummary {
   no_route_total_s: number;
 }
 
+/** The parts of the path at every step: one entry per step, null where the rule has no route. */
+export interface LegSeries {
+  /** The sender's dish to the first satellite. */
+  up_km: readonly (number | null)[];
+  up_ms: readonly (number | null)[];
+  /** All the laser links together, 0 with one satellite. */
+  lasers_km: readonly (number | null)[];
+  lasers_ms: readonly (number | null)[];
+  /** The last satellite to the receiving dish, or to the gateway in the realistic model. */
+  down_km: readonly (number | null)[];
+  down_ms: readonly (number | null)[];
+  /** The gateway to the sender's home PoP, and on to the destination. Null in the best case. */
+  cable_to_exit_km: readonly (number | null)[] | null;
+  cable_to_exit_ms: readonly (number | null)[] | null;
+  cable_from_exit_km: readonly (number | null)[] | null;
+  cable_from_exit_ms: readonly (number | null)[] | null;
+  /** Heights of the first and last satellite above the ground. */
+  first_height_km: readonly (number | null)[];
+  last_height_km: readonly (number | null)[];
+}
+
+/** The great circle between the two places; light over it, and light in a cable over it. */
+export interface Straight {
+  km: number;
+  light_ms: number;
+  cable_ms: number;
+}
+
 export interface StrategyRun {
   intervals: RouteInterval[];
   /** The delay at every step (index = step), null without a route. */
   delay_ms: (number | null)[];
+  /** Null where the file has none (data-format.md says which runs have them). */
+  legs: LegSeries | null;
   drops: Drop[];
   /** Null while the run is still being worked out. */
   summary: RouteSummary | null;
@@ -51,6 +82,10 @@ export interface StrategyRun {
 export interface Direction {
   from: number;
   to: number;
+  /** Null where the file has no legs, or while no route is known. */
+  straight: Straight | null;
+  /** The sender's home PoP, a site: where its traffic joins the internet. Null in the best case. */
+  exit: number | null;
   strategies: Record<string, StrategyRun>;
 }
 
@@ -74,6 +109,10 @@ export interface DirectionEntry {
 export interface RouteIndex extends RouteRunInfo {
   directions: DirectionEntry[];
 }
+
+/** The parts every path has, and those only a realistic one has. */
+export const PATH_LEGS = ['up_km', 'up_ms', 'lasers_km', 'lasers_ms', 'down_km', 'down_ms', 'first_height_km', 'last_height_km'] as const;
+export const CABLE_LEGS = ['cable_to_exit_km', 'cable_to_exit_ms', 'cable_from_exit_km', 'cable_from_exit_ms'] as const;
 
 const SUMMARY_COUNTS = ['ok_steps', 'steps', 'bad_changes', 'increases', 'breaks', 'recoveries', 'drop_events', 'changes'] as const;
 
@@ -143,7 +182,27 @@ function parseDirection(
     }
   };
 
-  const run = (v: unknown, p: string): StrategyRun => {
+  const legSeries = (v: unknown, p: string, delay_ms: readonly (number | null)[], cables: boolean): LegSeries => {
+    const o = c.object(v, p);
+    const series = (key: string): (number | null)[] =>
+      c.array(get(o, key, p), `${p}.${key}`, steps).map((x, i) => {
+        const q = `${p}.${key}[${i}]`;
+        if ((x === null) !== (delay_ms[i] === null)) c.fail(q, x === null ? 'is null at a step with a route' : 'should be null at a step without a route');
+        return c.orNull(x, (n) => c.number(n, q));
+      });
+    const cable = (key: string): (number | null)[] | null => {
+      if (cables) return series(key);
+      if (get(o, key, p) !== null) c.fail(`${p}.${key}`, 'should be null in a direction without an exit');
+      return null;
+    };
+    const legs = {} as Record<(typeof PATH_LEGS)[number], (number | null)[]>;
+    for (const key of PATH_LEGS) legs[key] = series(key);
+    const wires = {} as Record<(typeof CABLE_LEGS)[number], (number | null)[] | null>;
+    for (const key of CABLE_LEGS) wires[key] = cable(key);
+    return { ...legs, ...wires };
+  };
+
+  const run = (v: unknown, p: string, cables: boolean): StrategyRun => {
     const o = c.object(v, p);
     const intervals = c.list(get(o, 'intervals', p), `${p}.intervals`, (x, q) => {
       const a = c.array(x, q, 4);
@@ -165,6 +224,7 @@ function parseDirection(
     const delay_ms = c
       .array(get(o, 'delay_ms', p), `${p}.delay_ms`, steps)
       .map((x, i) => c.orNull(x, (d) => c.number(d, `${p}.delay_ms[${i}]`)));
+    const legs = c.orNull(get(o, 'legs', p), (x) => legSeries(x, `${p}.legs`, delay_ms, cables));
     const drops = c.list(get(o, 'drops', p), `${p}.drops`, (x, q) => {
       const a = c.array(x, q, 4);
       return {
@@ -192,6 +252,7 @@ function parseDirection(
     return {
       intervals,
       delay_ms,
+      legs,
       drops,
       summary: {
         ...counts,
@@ -204,12 +265,18 @@ function parseDirection(
 
   const o = c.object(value, path);
   const so = c.object(get(o, 'strategies', path), at('strategies'));
+  const exit = c.orNull(get(o, 'exit', path), (v) => site(v, at('exit'), 'pop'));
+  const straight = c.orNull(get(o, 'straight', path), (v) => {
+    const line = c.object(v, at('straight'));
+    const num = (key: string): number => c.number(get(line, key, at('straight')), `${at('straight')}.${key}`);
+    return { km: num('km'), light_ms: num('light_ms'), cable_ms: num('cable_ms') };
+  });
   const strategies: Record<string, StrategyRun> = {};
-  for (const name of names) strategies[name] = run(get(so, name, at('strategies')), `${at('strategies')}.${name}`);
-  return { from: site(get(o, 'from', path), at('from'), 'city'), to: site(get(o, 'to', path), at('to'), 'city'), strategies };
+  for (const name of names) strategies[name] = run(get(so, name, at('strategies')), `${at('strategies')}.${name}`, exit !== null);
+  return { from: site(get(o, 'from', path), at('from'), 'city'), to: site(get(o, 'to', path), at('to'), 'city'), straight, exit, strategies };
 }
 
-/** A run with its directions in the same file (story-try.json). */
+/** A run with its directions in the same file (story-try.json, story-customer.json). */
 export function parseRouteStory(value: unknown, c: Check, satellites: number, sites: readonly Site[], window_s: number): RouteStory {
   const root = c.object(value, '');
   const info = parseInfo(root, c, window_s);

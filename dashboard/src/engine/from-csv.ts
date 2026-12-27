@@ -1,11 +1,22 @@
-// The routing program's routes CSV, drops CSV and summary turned into the route story's
+// The routing program's routes CSV, legs CSV, drops CSV and summary turned into the route story's
 // directions, exactly as python/export_dashboard.py route_story writes story-route.json
 // (dashboard/data-format.md "story-route.json"), in the parsed types of stories/route/data.ts.
 // Values worked out here, as in the export: the steps each route interval spans, the changes
 // (bad plus increases) and the total time without a route. Everything else is copied. Anything
 // that is not what the program writes is refused with the file, the row and the reason.
 
-import type { Direction, Drop, DropElement, RouteInterval, RouteSummary, StrategyRun } from '../stories/route/data';
+import {
+  CABLE_LEGS,
+  PATH_LEGS,
+  type Direction,
+  type Drop,
+  type DropElement,
+  type LegSeries,
+  type RouteInterval,
+  type RouteSummary,
+  type Straight,
+  type StrategyRun,
+} from '../stories/route/data';
 import { utcSeconds } from './run';
 
 /** The routes CSV columns the converter reads (apps/routing/run.hpp kRoutesColumns, in order). */
@@ -52,16 +63,43 @@ export const DROPS_COLUMNS = [
   'site_kind',
 ] as const;
 
+/** The legs CSV columns (apps/routing/legs.hpp kLegsColumns): one row per ok row of the routes CSV. */
+export const LEGS_COLUMNS = [
+  'utc',
+  'from',
+  'to',
+  'model',
+  'strategy',
+  'up_km',
+  'up_ms',
+  'lasers_km',
+  'lasers_ms',
+  'down_km',
+  'down_ms',
+  'cable_to_exit_km',
+  'cable_to_exit_ms',
+  'cable_from_exit_km',
+  'cable_from_exit_ms',
+  'first_height_km',
+  'last_height_km',
+  'straight_km',
+  'straight_light_ms',
+  'straight_cable_ms',
+] as const;
+
 /** Catalogue numbers and names to the indices of the exported files; undefined if unknown. */
 export interface Lookups {
   satellite: (norad: number) => number | undefined;
   city: (name: string) => number | undefined;
   gateway: (name: string) => number | undefined;
+  /** A PoP by its code. */
+  pop: (code: string) => number | undefined;
 }
 
 export interface EngineOutput {
   routesCsv: string;
   dropsCsv: string;
+  legsCsv: string;
   summary: string;
 }
 
@@ -306,12 +344,35 @@ function byLane(rows: readonly Row[], shape: RunShape, file: string): Map<string
   return lanes;
 }
 
-/** The route story's directions of one run (story-route.json "directions"). */
+/** Each ok routes row with its legs row, matched in order; a row that is not its is refused. */
+function legsByRow(routes: readonly Row[], legsCsv: string, unfinished: boolean): Map<Row, Row> {
+  const file = 'legs CSV';
+  const legs = parseCsv(legsCsv, LEGS_COLUMNS, file);
+  const out = new Map<Row, Row>();
+  let n = 0;
+  routes.forEach((r) => {
+    if (r.status !== 'ok') return;
+    const leg = legs[n++];
+    const what = `${r.utc ?? ''} ${r.from ?? ''} -> ${r.to ?? ''} ${r.strategy ?? ''}`;
+    if (leg === undefined) throw new EngineOutputError(file, '', `has no row for ${what}`);
+    for (const key of ['utc', 'from', 'to', 'model', 'strategy']) {
+      if (leg[key] !== r[key]) throw new EngineOutputError(file, `row ${n}`, `is not that of ${what}`);
+    }
+    out.set(r, leg);
+  });
+  // While the run goes on, the legs may be a few steps ahead of the routes.
+  if (!unfinished && legs.length !== n) throw new EngineOutputError(file, '', `has ${legs.length} rows, expected ${n}`);
+  return out;
+}
+
+/** The route story's directions of one run (story-route.json "directions"), legs included. */
 export function directionsFromCsv(output: EngineOutput, shape: RunShape, lookups: Lookups): Direction[] {
-  const lanes = byLane(parseCsv(output.routesCsv, ROUTES_COLUMNS, 'routes CSV'), shape, 'routes CSV');
+  const routes = parseCsv(output.routesCsv, ROUTES_COLUMNS, 'routes CSV');
+  const lanes = byLane(routes, shape, 'routes CSV');
+  const legs = legsByRow(routes, output.legsCsv, false);
   const drops = byLane(parseCsv(output.dropsCsv, DROPS_COLUMNS, 'drops CSV'), shape, 'drops CSV');
   const summary = readSummary(output.summary);
-  return directionsOf(lanes, shape.duration_s + 1, shape, lookups, (key, where) => ({
+  return directionsOf(lanes, legs, shape.duration_s + 1, shape, lookups, (key, where) => ({
     drops: (drops.get(key) ?? []).map((r, k) => {
       const at = `${where} drop ${k}`;
       return {
@@ -333,13 +394,15 @@ export interface PartialRun {
 
 /**
  * The same directions while the run is still going, from the routes CSV of its first steps
- * (whole steps only): the same intervals and delays, cut at the last step known; no summary
+ * (whole steps only) and their legs: the same intervals, delays and legs, cut at the last step known; no summary
  * yet. A connection's break is there with its start, length and cause but not what broke,
  * which only the drops CSV says, at the end of the run. A break that has not ended yet has no
  * length, so the run is cut before it; null if that leaves nothing to show.
  */
-export function partialDirections(routesCsv: string, shape: RunShape, lookups: Lookups): PartialRun | null {
-  const lanes = byLane(parseCsv(routesCsv, ROUTES_COLUMNS, 'routes CSV'), shape, 'routes CSV');
+export function partialDirections(routesCsv: string, legsCsv: string, shape: RunShape, lookups: Lookups): PartialRun | null {
+  const routes = parseCsv(routesCsv, ROUTES_COLUMNS, 'routes CSV');
+  const lanes = byLane(routes, shape, 'routes CSV');
+  const legs = legsByRow(routes, legsCsv, true);
   let steps = shape.duration_s + 1;
   for (const rows of lanes.values()) {
     let known = rows.length;
@@ -359,7 +422,7 @@ export function partialDirections(routesCsv: string, shape: RunShape, lookups: L
   }
   if (steps < 1) return null;
   const known = new Map([...lanes].map(([key, rows]) => [key, rows.slice(0, steps)]));
-  const directions = directionsOf(known, steps, shape, lookups, (key) => ({ drops: dropsOf(known.get(key) ?? []), summary: null }));
+  const directions = directionsOf(known, legs, steps, shape, lookups, (key) => ({ drops: dropsOf(known.get(key) ?? []), summary: null }));
   return { directions, knownUntil_s: steps - 1 };
 }
 
@@ -382,9 +445,46 @@ function secondsAfter(shape: RunShape, text: string, file: string, where: string
   return t - start;
 }
 
+/** The legs of the rows of one lane, one entry per row, null without a route. */
+function legSeries(rows: readonly Row[], legs: ReadonlyMap<Row, Row>, where: string): LegSeries {
+  const file = 'legs CSV';
+  const series = (column: string): (number | null)[] =>
+    rows.map((r, k) => {
+      const leg = legs.get(r);
+      return leg === undefined ? null : decimal(leg[column] as string, file, `${where} step ${k}`, column);
+    });
+  const path = {} as Record<(typeof PATH_LEGS)[number], (number | null)[]>;
+  for (const column of PATH_LEGS) path[column] = series(column);
+  // The best case has no cables: those columns are empty in every row.
+  const bestCase = rows[0]?.model === 'best-case';
+  const cables = {} as Record<(typeof CABLE_LEGS)[number], (number | null)[] | null>;
+  for (const column of CABLE_LEGS) {
+    if (bestCase && rows.some((r) => (legs.get(r)?.[column] ?? '') !== '')) throw new EngineOutputError(file, where, `${column} is not empty in the best case`);
+    cables[column] = bestCase ? null : series(column);
+  }
+  return { ...path, ...cables };
+}
+
+/** The straight line of a direction, the same in every row; null while no route is known. */
+function straightOf(rows: readonly Row[], legs: ReadonlyMap<Row, Row>, where: string): Straight | null {
+  const row = rows.find((r) => legs.has(r));
+  const leg = row === undefined ? undefined : legs.get(row);
+  if (leg === undefined) return null;
+  const value = (column: string): number => decimal(leg[column] as string, 'legs CSV', where, column);
+  return { km: value('straight_km'), light_ms: value('straight_light_ms'), cable_ms: value('straight_cable_ms') };
+}
+
+/** The sender's home PoP, the same in every row of the direction; null in the best case. */
+function exitOf(rows: readonly Row[], lookups: Lookups, where: string): number | null {
+  const code = rows[0]?.home_pop ?? '';
+  if (rows.some((r) => r.home_pop !== code)) throw new EngineOutputError('routes CSV', where, 'has several home PoPs');
+  return code === '' ? null : lookup(lookups.pop(code), 'routes CSV', where, `PoP ${code}`);
+}
+
 /** The directions from the rows of `steps` steps per lane; `rest` gives a lane's other parts. */
 function directionsOf(
   lanes: ReadonlyMap<string, readonly Row[]>,
+  legs: ReadonlyMap<Row, Row>,
   steps: number,
   shape: RunShape,
   lookups: Lookups,
@@ -425,11 +525,15 @@ function directionsOf(
           intervals.push({ first_s: k, last_s: k, route, gateway });
         }
       });
-      strategies[s] = { intervals, delay_ms, ...rest(key, where) };
+      strategies[s] = { intervals, delay_ms, legs: legSeries(rows, legs, where), ...rest(key, where) };
     }
+    const all = shape.strategies.flatMap((s) => lanes.get(laneKey(from, to, s)) ?? []);
+    const way = `${from} -> ${to}`;
     return {
       from: lookup(lookups.city(from), 'routes CSV', '', `city ${from}`),
       to: lookup(lookups.city(to), 'routes CSV', '', `city ${to}`),
+      straight: straightOf(all, legs, way),
+      exit: exitOf(all, lookups, way),
       strategies,
     };
   });

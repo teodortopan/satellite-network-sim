@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Place } from '../../data/places';
-import { DROPS_COLUMNS, directionsFromCsv, ROUTES_COLUMNS, type Lookups } from '../../engine/from-csv';
+import { DROPS_COLUMNS, directionsFromCsv, LEGS_COLUMNS, ROUTES_COLUMNS, type Lookups } from '../../engine/from-csv';
 import type { EngineManifest } from '../../engine/settings';
 import type { Direction } from '../route/data';
 import { decodeTrip, encodeTrip, headlineAt, nearestPlace, pairProblem, pairProblemText, pointName, runWindow, windowWords } from './state';
@@ -18,7 +18,15 @@ const LOOKUPS: Lookups = {
   satellite: (n) => SATS.get(n),
   city: (name) => (name === 'Lagos' ? 10 : name === 'Sydney' ? 11 : undefined),
   gateway: () => undefined,
+  pop: () => undefined,
 };
+
+/** A legs row for every ok routes row; the headline reads none of its numbers. */
+function legsCsv(routes: string[]): string {
+  const rows = routes.map((r) => r.split(',')).filter((r) => r[ROUTES_COLUMNS.indexOf('status')] === 'ok');
+  const cell = (r: string[], c: string): string => (c.startsWith('cable_') ? '' : (r[(ROUTES_COLUMNS as readonly string[]).indexOf(c)] ?? '1'));
+  return [LEGS_COLUMNS.join(','), ...rows.map((r) => LEGS_COLUMNS.map((c) => cell(r, c)).join(',')), ''].join('\n');
+}
 
 function routeRow(k: number, from: string, to: string, route: string | null, ms: string, cause = ''): string {
   const fields: Record<string, string> = {
@@ -71,6 +79,7 @@ function directions(routes: string[], drops: string[], text: string): Direction[
     {
       routesCsv: `${ROUTES_COLUMNS.join(',')}\n${routes.join('\n')}\n`,
       dropsCsv: `${DROPS_COLUMNS.join(',')}\n${drops.map((d) => `${d}\n`).join('')}`,
+      legsCsv: legsCsv(routes),
       summary: text,
     },
     {
@@ -184,7 +193,7 @@ describe('the address keeps the choice', () => {
 });
 
 describe('places picked on the globe', () => {
-  const place = (name: string, lat: number, lon: number, population: number): Place => ({ name, region: '', country: 'C', lat_deg: lat, lon_deg: lon, population });
+  const place = (name: string, lat: number, lon: number, population: number): Place => ({ name, region: '', country: 'C', lat_deg: lat, lon_deg: lon, population, countryCode: '' });
   const places = [place('Leiden', 52.16, 4.49, 120_000), place('The Hague', 52.08, 4.27, 500_000), place('Faraway', 10, 10, 1)];
 
   it('are named by their coordinates', () => {

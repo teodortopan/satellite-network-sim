@@ -451,10 +451,10 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     const lookups = lookupsFor(data, names);
     const computed = (directions: Direction[], knownUntil_s: number | null): Shown => ({ directions, trip, origin: 'computed', knownUntil_s, run: runSettings(span.start_utc, span.duration_s) });
     /** Show the first rows as soon as the engine has them, and then more. */
-    const onRows = (routesCsv: string): void => {
+    const onRows = (routesCsv: string, _steps: number, legsCsv: string): void => {
       let part: PartialRun | null;
       try {
-        part = partialDirections(routesCsv, shape, lookups);
+        part = partialDirections(routesCsv, legsCsv, shape, lookups);
       } catch {
         // Whatever is wrong is reported at the end of the run, from its whole output.
         return;
@@ -568,11 +568,13 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
 function lookupsFor(data: CommonData, names: { from: string; to: string }): Lookups {
   const satellites = new Map(data.satellites.norad.map((n, i) => [n, i]));
   const gateways = new Map(data.sites.flatMap((s, i) => (s.kind === 'gateway' ? [[s.name, i] as [string, number]] : [])));
+  const pops = new Map(data.sites.flatMap((s, i) => (s.kind === 'pop' ? [[s.name, i] as [string, number]] : [])));
   const n = data.sites.length;
   return {
     satellite: (norad) => satellites.get(norad),
     city: (name) => (name === names.from ? n : name === names.to ? n + 1 : undefined),
     gateway: (name) => gateways.get(name),
+    pop: (code) => pops.get(code),
   };
 }
 

@@ -33,7 +33,12 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
                  minutes of the window (small: the seven minutes), with the settings of every
                  run made in the page: as the route story but for the on-demand strategies and
                  planner whole-interval, which uses only links predicted to stay up until the
-                 next plan. story-try.json.
+                 next plan. With the legs CSV (the length and time of each part of the
+                 path), exported for lowest-delay. story-try.json.
+  Customer       `routing` over the same minutes with the landing page's settings but the
+                 realistic model (--serving highest-elevation) and lowest-delay alone, from
+                 New York to London, London to New York and Reykjavik to London, with the
+                 legs CSV. story-customer.json.
   Failure story  `failures` with Phase 4's default settings (python/run_phase4.py, Settings()
                  and common_arguments), realistic, pattern three, the three reaction modes, at
                  instant T1 (21:31:37), over the hand-picked run's window (21:30:30 for
@@ -48,6 +53,10 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
                  flooding a black hole of 0.4 s with a 7 ms loop and a settle time of
                  143.2 s against 8 s; on the five other pairs the three modes differ only in
                  the length of one short black hole.
+                 A `routing` run of the same direction with the same settings and start, up to
+                 the last whole second before the failure, gives the legs of the path the
+                 failure breaks; the export is refused unless its route, gateway and delay at
+                 that second are the failures program's baseline.
                  Slow motion: 0.02x for the first second after the failure, then at most 2x
                  until the last lane has settled, after a pause of 2 s (spec 4.5).
   Falling apart  `failures`, one step (--duration-s 0) at T0 (21:20:00; small: T1, since T0
@@ -68,7 +77,8 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
                  files, the settings, the on-demand strategies (lowest-delay,
                  keep-until-broken and threshold:2ms; longest-lived needs the most memory and
                  time), the window it may run in (the position window) and the landing page's
-                 argument list with placeholders for what a run chooses.
+                 argument list with placeholders for what a run chooses; and the same for the
+                 customer's run (`customer`).
   Places         data/ground/places/places.json (Natural Earth's populated places, made by
                  python/fetch_places.py), copied unchanged to places.json: the names the page's
                  place search offers.
@@ -99,6 +109,7 @@ import concurrent.futures
 import csv
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -144,6 +155,14 @@ ROUTE_SMALL_PAIR = ("New York", "London")
 # the window start, planned with links predicted to stay up until the next plan.
 TRY_PLANNER = "whole-interval"
 TRY_DURATION_S = 10 * 60
+# The strategies of the landing page's run whose legs are exported (the others: null).
+TRY_LEGS = ("lowest-delay",)
+
+# What a customer gets: the landing page's settings in the realistic model.
+CUSTOMER_MODEL = "realistic"
+CUSTOMER_SERVING = "highest-elevation"
+CUSTOMER_STRATEGIES = ("lowest-delay",)
+CUSTOMER_DIRECTIONS = (("New York", "London"), ("London", "New York"), ("Reykjavik", "London"))
 
 # The routing program in WebAssembly and its inputs, as the routing program reads them.
 ENGINE_DIR = "engine"
@@ -162,7 +181,7 @@ PLACES_FILE = "places.json"
 ENGINE_STRATEGIES = ("lowest-delay", "keep-until-broken", "threshold:2ms")
 # What a run chooses, in the argument list: the landing page's own command with these values
 # replaced by placeholders, the routes CSV to standard output (the WebAssembly entry counts
-# its lines) and the drops CSV to a file of the in-memory file system.
+# its lines) and the drops and legs CSVs to files of the in-memory file system.
 ENGINE_PLACEHOLDERS = {
     "--snapshot": "{snapshot}",
     "--ground": "{ground}",
@@ -172,6 +191,7 @@ ENGINE_PLACEHOLDERS = {
     "--strategies": "{strategies}",
     "--out": "-",
     "--drops-out": "{drops}",
+    "--legs-out": "{legs}",
 }
 
 FAILURE_PAIR = ("Reykjavik", "Vladivostok")
@@ -300,17 +320,46 @@ def try_run() -> r3.Run:
     return r3.Run("try", "main", ROUTE_MODEL, ENGINE_STRATEGIES, planner=TRY_PLANNER, serving="")
 
 
+def customer_run() -> r3.Run:
+    """The customer's run: the landing page's settings, the realistic model, lowest-delay."""
+    return r3.Run(
+        "customer",
+        "main",
+        CUSTOMER_MODEL,
+        CUSTOMER_STRATEGIES,
+        planner=TRY_PLANNER,
+        serving=CUSTOMER_SERVING,
+    )
+
+
 def routing_command(
-    run: r3.Run, exe: Path, cities: Path, duration_s: int, res: Path, name: str
+    run: r3.Run, exe: Path, cities: Path, duration_s: int, res: Path, name: str, legs: bool = True
 ) -> list[str]:
-    """Phase 3's command (run_phase3.command) for `run`, its files called <name>.*."""
+    """Phase 3's command (run_phase3.command) for `run`, its files called <name>.*, with the
+    legs CSV if asked for."""
     command = r3.command(
         run, exe / "routing", duration_s, res / f"{name}.routes.csv", res / f"{name}.drops.csv"
     )
     command[command.index("--cities") + 1] = str(cities)
     command[command.index("--start") + 1] = WINDOW_START
     # The shells, planes and laser plan of Phases 3 and 4 also when the window starts later.
-    return [*command, "--plan-time", PLAN_TIME]
+    legs_out = ["--legs-out", str(res / f"{name}.legs.csv")] if legs else []
+    return [*command, *legs_out, "--plan-time", PLAN_TIME]
+
+
+def write_direction_cities(path: Path, directions: tuple[tuple[str, str], ...]) -> None:
+    """A cities file whose pairs, run one way (--directions forward), are `directions`."""
+    data = json.loads(CITIES.read_text(encoding="utf-8"))
+    names = {n for d in directions for n in d}
+    write_json(
+        path,
+        {
+            "note": "Directions of data/ground/cities.json, one way (export_dashboard.py).",
+            "cities": [c for c in data["cities"] if c["name"] in names],
+            "pairs": [{"from": a, "to": b, "role": "study"} for a, b in directions],
+        },
+        pretty=True,
+    )
 
 
 # ---------------------------------------------------------------------------------------
@@ -581,13 +630,86 @@ def drop_element(r: dict, index: Index) -> list | None:
     return None
 
 
+def both_ways(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [d for p in pairs for d in (p, (p[1], p[0]))]
+
+
+# The legs CSV's columns that stories hold (all but the row's keys and the straight line).
+CABLE_FIELDS = (
+    "cable_to_exit_km",
+    "cable_to_exit_ms",
+    "cable_from_exit_km",
+    "cable_from_exit_ms",
+)
+LEG_FIELDS = (
+    *("up_km", "up_ms", "lasers_km", "lasers_ms", "down_km", "down_ms"),
+    *CABLE_FIELDS,
+    *("first_height_km", "last_height_km"),
+)
+
+
+def leg_rows(path: Path) -> dict[tuple, dict]:
+    """The legs CSV by time, direction and strategy."""
+    return {(r["utc"], r["from"], r["to"], r["strategy"]): r for r in read_csv(path)}
+
+
+def leg_series(rows: list[dict], legs: dict[tuple, dict]) -> dict:
+    """The legs of one direction and strategy: per field one entry per step, null without a
+    route; a cable field is null as a whole in the best case, which has no cables."""
+    found = []
+    for r in rows:
+        leg = legs.get((r["utc"], r["from"], r["to"], r["strategy"]))
+        if (leg is not None) != (r["status"] == "ok"):
+            raise ExportError(f"legs CSV: {r['utc']} {r['from']} -> {r['to']}: not the routes'")
+        found.append(leg)
+    out: dict[str, list | None] = {
+        f: [None if leg is None else number(leg[f]) for leg in found] for f in LEG_FIELDS
+    }
+    for f in CABLE_FIELDS:
+        if rows[0]["model"] == "best-case":
+            out[f] = None
+    return out
+
+
+def straight_of(d: tuple[str, str], legs: dict[tuple, dict]) -> dict | None:
+    """The straight line of a direction, the same in every row; None if it never has a route."""
+    values = {
+        (r["straight_km"], r["straight_light_ms"], r["straight_cable_ms"])
+        for r in legs.values()
+        if (r["from"], r["to"]) == d
+    }
+    if not values:
+        return None
+    if len(values) != 1:
+        raise ExportError(f"legs CSV: {d}: several straight lines")
+    km, light, cable = values.pop()
+    return {"km": float(km), "light_ms": float(light), "cable_ms": float(cable)}
+
+
+def exit_of(d: tuple[str, str], rows: list[dict], index: Index) -> int | None:
+    """The sender's home PoP; None in the best case, which has none."""
+    codes = {r["home_pop"] for r in rows}
+    if len(codes) != 1:
+        raise ExportError(f"routing: {d}: several home PoPs")
+    code = codes.pop()
+    return index.place("pop", code) if code else None
+
+
 def route_story(
-    run: r3.Run, res: Path, name: str, index: Index, pairs: list[tuple[str, str]], duration_s: int
+    run: r3.Run,
+    res: Path,
+    name: str,
+    index: Index,
+    directions: list[tuple[str, str]],
+    duration_s: int,
+    legs_of: tuple[str, ...] = (),
 ) -> dict:
+    """The run's directions, with the legs of the strategies in `legs_of` (which needs the
+    legs CSV; without it no direction has a straight line either)."""
+    legs = leg_rows(res / f"{name}.legs.csv") if legs_of else {}
     routes = read_csv(res / f"{name}.routes.csv")
     drops = read_csv(res / f"{name}.drops.csv")
     summary = r3.parse_summary((res / f"{name}.summary.txt").read_text(encoding="utf-8"))
-    directions = [d for p in pairs for d in (p, (p[1], p[0]))]
     steps = duration_s + 1
     lanes: dict[tuple, list[dict]] = {}
     for r in routes:
@@ -629,6 +751,7 @@ def route_story(
             strategies[s] = {
                 "intervals": intervals,
                 "delay_ms": delays,
+                "legs": leg_series(rows, legs) if s in legs_of else None,
                 "drops": lane_drops,
                 "summary": {
                     "ok_steps": lane["ok"],
@@ -648,6 +771,8 @@ def route_story(
             {
                 "from": index.place("city", d[0]),
                 "to": index.place("city", d[1]),
+                "straight": straight_of(d, legs),
+                "exit": exit_of(d, lanes[(*d, run.strategies[0])], index),
                 "strategies": strategies,
             }
         )
@@ -656,9 +781,10 @@ def route_story(
             "routes": f"{name}.routes.csv",
             "drops": f"{name}.drops.csv",
             "summary": f"{name}.summary.txt",
+            **({"legs": f"{name}.legs.csv"} if legs_of else {}),
         },
         "settings": {
-            "model": ROUTE_MODEL,
+            "model": run.model,
             "pattern": run.pattern,
             "replan_s": run.replan_s,
             "planner": run.planner,
@@ -687,12 +813,12 @@ def write_route_story(out: Path, story: dict) -> None:
 # ---------------------------------------------------------------------------------------
 # The engine in the page.
 # ---------------------------------------------------------------------------------------
-def engine_arguments(res: Path) -> list[str]:
-    """The landing page's arguments (without the program) with ENGINE_PLACEHOLDERS."""
-    command = routing_command(try_run(), Path("routing"), Path("cities.json"), 0, res, "try")[1:]
+def engine_arguments(run: r3.Run, res: Path) -> list[str]:
+    """The arguments of `run` (without the program) with ENGINE_PLACEHOLDERS."""
+    command = routing_command(run, Path("routing"), Path("cities.json"), 0, res, run.name)[1:]
     for flag, placeholder in ENGINE_PLACEHOLDERS.items():
         if flag not in command:
-            raise ExportError(f"the landing page's command has no {flag}")
+            raise ExportError(f"the {run.name} run's command has no {flag}")
         command[command.index(flag) + 1] = placeholder
     return command
 
@@ -718,25 +844,34 @@ def copy_engine(engine: Path, out: Path) -> dict:
     return block
 
 
+def engine_settings(run: r3.Run) -> dict:
+    return {
+        "model": run.model,
+        "pattern": run.pattern,
+        "replan_s": run.replan_s,
+        "planner": run.planner,
+        "backup": "on",
+        "step_s": r3.STEP_S,
+        "plan_time_utc": PLAN_TIME,
+        "roles": "study",
+    }
+
+
 def engine_block(files: dict, res: Path, window_s: int) -> dict:
-    run = try_run()
+    run, customer = try_run(), customer_run()
     return {
         "program": {"js": files["program"][0], "wasm": files["program"][1]},
         "snapshot": files["snapshot"],
         "ground": files["ground"],
-        "settings": {
-            "model": ROUTE_MODEL,
-            "pattern": run.pattern,
-            "replan_s": run.replan_s,
-            "planner": run.planner,
-            "backup": "on",
-            "step_s": r3.STEP_S,
-            "plan_time_utc": PLAN_TIME,
-            "roles": "study",
-        },
-        "strategies": list(ENGINE_STRATEGIES),
+        "settings": engine_settings(run),
+        "strategies": list(run.strategies),
         "window": {"start_utc": WINDOW_START, "duration_s": window_s},
-        "arguments": engine_arguments(res),
+        "arguments": engine_arguments(run, res),
+        "customer": {
+            "settings": {**engine_settings(customer), "serving": customer.serving},
+            "strategies": list(customer.strategies),
+            "arguments": engine_arguments(customer, res),
+        },
     }
 
 
@@ -776,6 +911,74 @@ def failure_command(exe: Path, cities: Path, p: dict[str, Path]) -> list[str]:
         "--links-out",
         str(p["links"]),
     ]
+
+
+def before_paths(res: Path) -> dict[str, Path]:
+    return {
+        "before_routes": res / "failure-before.routes.csv",
+        "before_legs": res / "failure-before.legs.csv",
+        "before_summary": res / "failure-before.summary.txt",
+    }
+
+
+def before_command(exe: Path, cities: Path, p: dict[str, Path]) -> list[str]:
+    """The failure story's direction without a failure, in the routing program: the settings
+    that `failures` shares with it, from the same start to the last second before the
+    failure."""
+    start, _ = r4.window(FAILURE_INSTANT)
+    duration = r4.instant_offset_s(FAILURE_INSTANT) - start - 1
+    settings = r4.Settings()
+    return [
+        *r4.common_arguments(
+            exe / "routing", cities, "study", FAILURE_MODEL, r4.utc_at(start), duration
+        ),
+        "--planner",
+        settings.planner,
+        "--pattern",
+        settings.pattern,
+        "--out",
+        str(p["before_routes"]),
+        "--legs-out",
+        str(p["before_legs"]),
+    ]
+
+
+def before_failure(res: Path, scenario: str, failure_s: float) -> dict:
+    """The path in the last whole second before the failure and its legs, from the routing
+    program, refused unless that path is the failures program's baseline then."""
+    p = before_paths(res)
+    at_s = math.ceil(failure_s) - 1
+    start, _ = r4.window(FAILURE_INSTANT)
+    utc = r4.utc_at(start + at_s)
+
+    def row(path: Path, reaction: str | None) -> dict:
+        found = [
+            r
+            for r in read_csv(path)
+            if r["utc"] == utc
+            and (r["from"], r["to"]) == FAILURE_PAIR
+            and (reaction is None or r["reaction"] == reaction)
+        ]
+        if len(found) != 1:
+            raise ExportError(f"{path}: {len(found)} rows at {utc}, expected one")
+        return found[0]
+
+    route = row(p["before_routes"], None)
+    baseline = row(failure_paths(res, scenario)["routes"], "baseline")
+    for column in ("status", "route", "gateway", "home_pop", "one_way_ms"):
+        if route[column] != baseline[column]:
+            raise ExportError(
+                f"{scenario}: at {utc} the routing program's {column} is {route[column]!r}, the "
+                f"failures program's baseline has {baseline[column]!r}"
+            )
+    if route["status"] != "ok":
+        raise ExportError(f"{scenario}: no route at {utc}, just before the failure")
+    legs = row(p["before_legs"], None)
+    return {
+        "at_s": at_s,
+        "one_way_ms": float(route["one_way_ms"]),
+        "legs": {f: float(legs[f]) for f in LEG_FIELDS},
+    }
 
 
 def failed_elements(failures: tuple[mf.Failure, ...], index: Index) -> dict:
@@ -909,11 +1112,12 @@ def failure_scenario(
     ]
     return {
         "scenario": scenario,
-        "sources": {k: v.name for k, v in p.items()},
+        "sources": {k: v.name for k, v in (p | before_paths(res)).items()},
         "start_utc": r4.utc_at(start),
         "duration_s": duration,
         "run_start_s": whole(seconds_after(r4.utc_at(start), WINDOW_START)),
         "failure_s": whole(failure_s),
+        "before": before_failure(res, scenario, failure_s),
         "failed": failed_elements(failures, index),
         "home_pop": home_pop,
         "lanes": lanes,
@@ -1115,6 +1319,8 @@ def export(args, mode: str) -> dict:
     r4.write_pair_cities(try_cities, try_pair)
     failure_cities = inputs / f"pair.{r4.slug(FAILURE_PAIR)}.json"
     r4.write_pair_cities(failure_cities, FAILURE_PAIR)
+    customer_cities = inputs / "customer.json"
+    write_direction_cities(customer_cities, CUSTOMER_DIRECTIONS)
     baselines = res / "baselines"
     baselines.mkdir(exist_ok=True)
     resilience = RESILIENCE_STEPS[mode]
@@ -1159,7 +1365,12 @@ def export(args, mode: str) -> dict:
         (
             run_program,
             "routing",
-            [*routing_command(route_run(), exe, route_cities, window_s, res, "routing"), *threads],
+            [
+                *routing_command(
+                    route_run(), exe, route_cities, window_s, res, "routing", legs=False
+                ),
+                *threads,
+            ],
             res / "routing.summary.txt",
             True,
         ),
@@ -1168,6 +1379,25 @@ def export(args, mode: str) -> dict:
             "routing (landing page)",
             [*routing_command(try_run(), exe, try_cities, try_s, res, "try"), *threads],
             res / "try.summary.txt",
+            True,
+        ),
+        (
+            run_program,
+            "routing (customer)",
+            [
+                *routing_command(customer_run(), exe, customer_cities, try_s, res, "customer"),
+                "--directions",
+                "forward",
+                *threads,
+            ],
+            res / "customer.summary.txt",
+            True,
+        ),
+        (
+            run_program,
+            "routing (before the failure)",
+            before_command(exe, failure_cities, before_paths(res)),
+            before_paths(res)["before_summary"],
             True,
         ),
         (baseline_failure,),
@@ -1314,8 +1544,25 @@ def export(args, mode: str) -> dict:
         ),
         pretty=True,
     )
-    write_route_story(out, route_story(route_run(), res, "routing", index, route_pairs, window_s))
-    write_json(out / "story-try.json", route_story(try_run(), res, "try", index, [try_pair], try_s))
+    write_route_story(
+        out, route_story(route_run(), res, "routing", index, both_ways(route_pairs), window_s)
+    )
+    write_json(
+        out / "story-try.json",
+        route_story(try_run(), res, "try", index, both_ways([try_pair]), try_s, TRY_LEGS),
+    )
+    write_json(
+        out / "story-customer.json",
+        route_story(
+            customer_run(),
+            res,
+            "customer",
+            index,
+            list(CUSTOMER_DIRECTIONS),
+            try_s,
+            CUSTOMER_STRATEGIES,
+        ),
+    )
     write_json(
         out / "story-failure.json",
         {
