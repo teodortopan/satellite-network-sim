@@ -31,6 +31,9 @@ export class Clock {
   /** The clock does not play past this time (it stays playing and waits there): how far the
    * data it needs has been loaded. Moving the time bar by hand may go further. */
   playUntil = Number.POSITIVE_INFINITY;
+  /** The run itself is known only up to this time (it is still being worked out): neither
+   * playing nor moving the time bar goes past it. */
+  knownUntil = Number.POSITIVE_INFINITY;
   private readonly spans: readonly Span[];
   private readonly holdPoint: Hold | null;
   private time = 0;
@@ -74,9 +77,9 @@ export class Clock {
     return this.holdLeft_s > 0;
   }
 
-  /** True while the playing clock stands at playUntil. */
+  /** True while the playing clock stands at playUntil or knownUntil. */
   get waiting(): boolean {
-    return this.isPlaying && !this.holding && this.time >= this.playUntil;
+    return this.isPlaying && !this.holding && this.time >= this.limit;
   }
 
   /** Simulated seconds per real second right now (0 while paused, holding or waiting). */
@@ -98,9 +101,9 @@ export class Clock {
     this.chosen = clampSpeed(speed);
   }
 
-  /** Moving the time bar by hand: always allowed, kept inside the window. */
+  /** Moving the time bar by hand: always allowed, kept inside what is known of the run. */
   seek(t_s: number): void {
-    this.time = Math.min(Math.max(t_s, 0), this.duration_s);
+    this.time = Math.min(Math.max(t_s, 0), this.duration_s, this.knownUntil);
     this.holdLeft_s = 0;
     this.holdArmed = this.holdPoint !== null && this.time < this.holdPoint.at_s;
   }
@@ -119,7 +122,7 @@ export class Clock {
         this.isPlaying = false;
         break;
       }
-      if (this.time >= this.playUntil) break;
+      if (this.time >= this.limit) break;
       const speed = this.speedAt(this.time);
       const next = this.nextBoundary(this.time);
       const needed = (next - this.time) / speed;
@@ -138,6 +141,10 @@ export class Clock {
     if (this.time >= this.duration_s) this.isPlaying = false;
   }
 
+  private get limit(): number {
+    return Math.min(this.playUntil, this.knownUntil);
+  }
+
   private spanAt(t: number): Span | null {
     return this.spans.find((s) => s.from_s <= t && t < s.to_s) ?? null;
   }
@@ -149,7 +156,7 @@ export class Clock {
 
   /** The first instant after t where the speed may change, the clock may hold or wait, or the window ends. */
   private nextBoundary(t: number): number {
-    let next = Math.min(this.duration_s, this.playUntil);
+    let next = Math.min(this.duration_s, this.limit);
     for (const s of this.spans) {
       if (s.from_s > t) next = Math.min(next, s.from_s);
       if (s.to_s > t) next = Math.min(next, s.to_s);

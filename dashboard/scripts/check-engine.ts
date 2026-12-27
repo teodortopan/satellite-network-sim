@@ -140,13 +140,18 @@ interface Timed {
 async function timedRun(run: RunModule, request: EngineRequest): Promise<Timed> {
   const began = performance.now();
   let started = began;
+  // What the page shows before the end: every part has to be a beginning of the whole.
+  const parts: string[] = [];
   const result = await run.runEngine({
     ...request,
+    onRows: (csv) => parts.push(csv),
     onProgress: (done) => {
       if (done === 0) started = performance.now();
     },
   });
   const ended = performance.now();
+  if (parts.length === 0) throw new Error('the run handed over no rows before its end');
+  if (!parts.every((csv) => result.routesCsv.startsWith(csv))) throw new Error('rows handed over during the run are not the beginning of its routes CSV');
   return { result, setupS: (started - began) / 1000, steppingS: (ended - started) / 1000 };
 }
 
@@ -255,6 +260,13 @@ async function main(): Promise<number> {
         const { from, to } = a.result.names;
         const converted: Direction[] = fromCsv.directionsFromCsv(a.result, { directions: [[from, to], [to, from]], strategies, start_utc, duration_s }, lookups);
         da.same('directions', converted, directions);
+        // The whole routes CSV read as a part gives the same but for what only the end says.
+        const part = fromCsv.partialDirections(a.result.routesCsv, { directions: [[from, to], [to, from]], strategies, start_utc, duration_s }, lookups);
+        const unfinished = converted.map((d) => ({
+          ...d,
+          strategies: Object.fromEntries(Object.entries(d.strategies).map(([s, r]) => [s, { ...r, drops: r.drops.map((x) => ({ ...x, element: null })), summary: null }])),
+        }));
+        da.same('partial', part, { directions: unfinished, knownUntil_s: duration_s });
       } else {
         da.add(label, 'the run failed');
       }

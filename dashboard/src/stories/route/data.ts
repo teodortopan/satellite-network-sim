@@ -44,7 +44,8 @@ export interface StrategyRun {
   /** The delay at every step (index = step), null without a route. */
   delay_ms: (number | null)[];
   drops: Drop[];
-  summary: RouteSummary;
+  /** Null while the run is still being worked out. */
+  summary: RouteSummary | null;
 }
 
 export interface Direction {

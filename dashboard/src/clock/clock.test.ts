@@ -112,6 +112,20 @@ describe('clock', () => {
     expect(sliderToSpeed(speedToSlider(60))).toBeCloseTo(60, -1);
   });
 
+  it('goes no further than what is known of a run still being worked out', () => {
+    const c = new Clock({ duration_s: 100, speed: 10 });
+    c.knownUntil = 15;
+    c.seek(60);
+    expect(c.t).toBe(15);
+    c.seek(10);
+    c.play();
+    c.tick(3);
+    expect([c.t, c.waiting, c.playing]).toEqual([15, true, true]);
+    c.knownUntil = Number.POSITIVE_INFINITY;
+    c.tick(1);
+    expect(c.t).toBe(25);
+  });
+
   it('waits, still playing, where the data ends, and goes on when there is more', () => {
     const c = new Clock({ duration_s: 100, speed: 10 });
     c.playUntil = 30;

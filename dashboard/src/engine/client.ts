@@ -55,11 +55,17 @@ export function engineSupported(): boolean {
   return readsType;
 }
 
-interface Pending {
+/** What a run tells while it goes on. */
+export interface EngineEvents {
+  onProgress: (phase: EnginePhase, fraction: number) => void;
+  /** The routes CSV of the first `steps` steps (run.ts onRows). */
+  onRows?: (routesCsv: string, steps: number) => void;
+}
+
+interface Pending extends EngineEvents {
   id: number;
   resolve: (result: EngineResult) => void;
   reject: (error: EngineFailure) => void;
-  onProgress: (phase: EnginePhase, fraction: number) => void;
 }
 
 export class EngineClient {
@@ -79,11 +85,12 @@ export class EngineClient {
   }
 
   /** Runs one request; a run still going is cancelled first. */
-  async run(request: EngineRun, onProgress: (phase: EnginePhase, fraction: number) => void): Promise<EngineResult> {
+  async run(request: EngineRun, events: EngineEvents): Promise<EngineResult> {
     this.cancel();
+    const { onProgress } = events;
     const id = this.nextId++;
     const result = new Promise<EngineResult>((resolve, reject) => {
-      this.pending = { id, resolve, reject, onProgress };
+      this.pending = { id, resolve, reject, ...events };
     });
     try {
       const init = await this.load((fraction) => {
@@ -172,6 +179,8 @@ export class EngineClient {
       const m = event.data;
       if (m.type === 'progress') {
         if (this.pending?.id === m.id) this.pending.onProgress('running', m.total > 0 ? m.done / m.total : 0);
+      } else if (m.type === 'rows') {
+        if (this.pending?.id === m.id) this.pending.onRows?.(m.routesCsv, m.steps);
       } else if (m.type === 'result') {
         this.settle(m.id, (p) => p.resolve(m.result));
       } else {

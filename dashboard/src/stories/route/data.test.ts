@@ -26,7 +26,7 @@ describe('story-route.json checks', () => {
     const r = story.directions[0]?.strategies['lowest-delay'];
     expect(r?.intervals[1]).toEqual({ first_s: 5, last_s: 9, route: [1, 2], gateway: null });
     expect(r?.drops[0]).toEqual({ start_s: 10, length_s: 5, cause: 'ground_link_lost', element: { kind: 'satellite', sat: 2 } });
-    expect(r?.summary.changes).toBe(1);
+    expect(r?.summary?.changes).toBe(1);
     expect(r?.delay_ms[12]).toBeNull();
   });
 

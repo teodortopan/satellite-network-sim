@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DROPS_COLUMNS, directionsFromCsv, EngineOutputError, parseCsv, ROUTES_COLUMNS, type EngineOutput, type Lookups, type RunShape } from './from-csv';
+import { DROPS_COLUMNS, directionsFromCsv, EngineOutputError, parseCsv, partialDirections, ROUTES_COLUMNS, type EngineOutput, type Lookups, type RunShape } from './from-csv';
 
 // A hand-made run: A to B and back, one strategy, 6 s (7 steps). Forward: route 101 102 over
 // steps 0-1, a change to 101 103 at 2-3 (through gateway G), a drop at 4-5, 101 103 again at 6.
@@ -123,6 +123,53 @@ function problem(out: EngineOutput, shape: RunShape = SHAPE, lookups: Lookups = 
   return 'accepted';
 }
 
+describe('the first part of a run that goes on', () => {
+  /** The routes CSV of the first `steps` steps. */
+  const first = (steps: number): string => `${output().routesCsv.split('\n').slice(0, 1 + 2 * steps).join('\n')}\n`;
+
+  it('is the beginning of the whole run, without what broke and without a summary', () => {
+    const whole = directionsFromCsv(output(), SHAPE, LOOKUPS);
+    const part = partialDirections(first(7), SHAPE, LOOKUPS);
+    expect(part?.knownUntil_s).toBe(6);
+    part?.directions.forEach((d, i) => {
+      const a = d.strategies['lowest-delay'];
+      const b = whole[i]?.strategies['lowest-delay'];
+      expect([d.from, d.to, a?.intervals, a?.delay_ms]).toEqual([whole[i]?.from, whole[i]?.to, b?.intervals, b?.delay_ms]);
+      expect(a?.drops).toEqual(b?.drops.map((x) => ({ ...x, element: null })));
+      expect(a?.summary).toBeNull();
+    });
+  });
+
+  it('stops before a break whose end is not known, in both directions', () => {
+    for (const steps of [4, 5, 6]) {
+      const part = partialDirections(first(steps), SHAPE, LOOKUPS);
+      expect(part?.knownUntil_s, `${steps} steps`).toBe(3);
+      for (const d of part?.directions ?? []) expect(d.strategies['lowest-delay']?.delay_ms).toHaveLength(4);
+      expect(part?.directions[0]?.strategies['lowest-delay']?.drops).toEqual([]);
+      expect(part?.directions[0]?.strategies['lowest-delay']?.intervals).toHaveLength(2);
+    }
+    expect(partialDirections(first(3), SHAPE, LOOKUPS)?.knownUntil_s).toBe(2);
+  });
+
+  it('stops before both breaks when they overlap', () => {
+    // Forward: lost at 4 and still at 5, so cut there; backward is then in its break of 2 to 4,
+    // and before that forward is in its first one, of 1 and 2.
+    const rows = [0, 1, 2, 3, 4, 5].flatMap((k) => [
+      routeRow(k, 'A', 'B', k === 0 || k === 3, '101 102', '', '20'),
+      routeRow(k, 'B', 'A', k < 2 || k === 5, '201', '', '30'),
+    ]);
+    const part = partialDirections(`${ROUTES_COLUMNS.join(',')}\n${rows.join('\n')}\n`, SHAPE, LOOKUPS);
+    expect(part?.knownUntil_s).toBe(0);
+    expect(part?.directions.map((d) => d.strategies['lowest-delay']?.drops)).toEqual([[], []]);
+  });
+
+  it('is nothing while there is no route yet, and is refused like the whole when it is wrong', () => {
+    const lost = `${ROUTES_COLUMNS.join(',')}\n${[0, 1].map((k) => `${routeRow(k, 'A', 'B', false)}\n${routeRow(k, 'B', 'A', true, '201', '', '30')}\n`).join('')}`;
+    expect(partialDirections(lost, SHAPE, LOOKUPS)).toBeNull();
+    expect(() => partialDirections(first(3).replace('101 103', '101 999'), SHAPE, LOOKUPS)).toThrow(/satellite 999 is not in the exported files/);
+  });
+});
+
 describe('the engine output as route story directions', () => {
   it('turn an ok run into intervals, delays, drops and a summary', () => {
     const [ab, ba] = directionsFromCsv(output(), SHAPE, LOOKUPS);
@@ -152,9 +199,9 @@ describe('the engine output as route story directions', () => {
     const back = ba?.strategies['lowest-delay'];
     expect(back?.intervals).toEqual([{ first_s: 0, last_s: 6, route: [3], gateway: null }]);
     expect(back?.drops).toEqual([]);
-    expect(back?.summary.changes).toBe(0);
-    expect(back?.summary.no_route_total_s).toBe(0);
-    expect(back?.summary.no_route_s).toEqual({});
+    expect(back?.summary?.changes).toBe(0);
+    expect(back?.summary?.no_route_total_s).toBe(0);
+    expect(back?.summary?.no_route_s).toEqual({});
   });
 
   it('read every kind of drop element', () => {

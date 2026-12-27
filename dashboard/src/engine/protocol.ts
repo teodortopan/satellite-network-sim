@@ -31,6 +31,8 @@ export type ToWorker = InitMessage | RunMessage;
 
 export type FromWorker =
   | { type: 'progress'; id: number; done: number; total: number }
+  /** The routes CSV of the run's first `steps` steps, while it goes on (run.ts onRows). */
+  | { type: 'rows'; id: number; routesCsv: string; steps: number }
   | { type: 'result'; id: number; result: EngineResult }
   /** `kind`: 'request' for a request refused before the program started, else 'failed'. */
   | { type: 'error'; id: number; kind: 'request' | 'failed'; message: string };

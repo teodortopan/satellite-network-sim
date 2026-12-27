@@ -165,7 +165,7 @@ function writeText(root: HTMLElement, story: RouteIndex, first: Direction, data:
 
   const results = strategies.map((s) => {
     const sum = first.strategies[s]?.summary;
-    if (sum === undefined) return '';
+    if (sum === undefined || sum === null) return '';
     return `${strategyTitle(s)} switched route ${formatCount(sum.changes)} ${sum.changes === 1 ? 'time' : 'times'}, with a typical travel time of ${formatMs(sum.delay_median_ms)}`;
   });
   fillFold(q('.sources-body'), [

@@ -10,8 +10,8 @@ import { parseLinks } from '../../data/common';
 import { DataError } from '../../data/check';
 import { parsePlaces, type Place } from '../../data/places';
 import { EngineClient, EngineFailure, engineSupported, type EnginePhase } from '../../engine/client';
-import { directionsFromCsv, EngineOutputError, type Lookups } from '../../engine/from-csv';
-import { utcSeconds, type EngineResult } from '../../engine/run';
+import { directionsFromCsv, EngineOutputError, partialDirections, type Lookups, type PartialRun, type RunShape } from '../../engine/from-csv';
+import { pointNames, utcSeconds, type EngineResult } from '../../engine/run';
 import { dot } from '../../theme';
 import { frameLoop, segmented } from '../../ui/controls';
 import { SteadyHeights } from '../../ui/steady';
@@ -81,6 +81,8 @@ interface Shown {
   trip: Trip;
   /** 'saved' for the run made in advance, 'computed' for one worked out here. */
   origin: 'saved' | 'computed';
+  /** The last second known while the run is still being worked out; null: the whole run. */
+  knownUntil_s: number | null;
   run: Omit<RouteRun, 'direction' | 'from' | 'to'>;
 }
 
@@ -204,6 +206,23 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     shown = next;
     dirIndex = 0;
     showDirection(play);
+    writeNote(next);
+  }
+
+  /** The run on screen, known further (or to its end): the clock and the direction stay. */
+  function extendRun(next: Shown): void {
+    shown = next;
+    const direction = next.directions[dirIndex] as Direction;
+    view.extend(direction, next.knownUntil_s ?? undefined);
+    holdHeadline(direction, next);
+    writeNote(next);
+  }
+
+  function writeNote(next: Shown): void {
+    if (next.knownUntil_s !== null) {
+      runNote.textContent = 'Your browser is still working this out: the first part plays while the rest is on its way.';
+      return;
+    }
     runNote.textContent =
       next.origin === 'saved'
         ? `This first route, ${next.trip.from.name} to ${next.trip.to.name}, was worked out in advance. Choose two places and press ` +
@@ -228,19 +247,23 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     dirHost.replaceChildren(menu.element);
     const from = dirIndex === 0 ? s.trip.from : s.trip.to;
     const to = dirIndex === 0 ? s.trip.to : s.trip.from;
-    view.show({ ...s.run, direction: s.directions[dirIndex] as Direction, from, to }, { strategies, play });
+    view.show({ ...s.run, direction: s.directions[dirIndex] as Direction, from, to }, { strategies, play, ...(s.knownUntil_s === null ? {} : { knownUntil_s: s.knownUntil_s }) });
     section.dataset.from = from.name;
     section.dataset.to = to.name;
-    lastHeadline = '';
-    // Every text the headline will show in this run, so that its height never changes and
-    // the page under it stands still while the clock plays (ui/steady.ts).
-    const direction = s.directions[dirIndex] as Direction;
+    holdHeadline(s.directions[dirIndex] as Direction, s);
+    markChosen();
+  }
+
+  /** Every text the headline will show in this run, so that its height never changes and the
+   * page under it stands still while the clock plays (ui/steady.ts). */
+  function holdHeadline(direction: Direction, s: Shown): void {
+    const [from, to] = dirIndex === 0 ? [s.trip.from, s.trip.to] : [s.trip.to, s.trip.from];
     const texts = new Set<string>();
-    for (let step = 0; step <= s.run.settings.duration_s; step += s.run.settings.step_s) {
+    for (let step = 0; step <= (s.knownUntil_s ?? s.run.settings.duration_s); step += s.run.settings.step_s) {
       texts.add(headlineAt(direction, { from: from.name, to: to.name }, step).text);
     }
     steady.hold(headline, texts);
-    markChosen();
+    lastHeadline = '';
   }
 
   let lastHeadline = '';
@@ -279,6 +302,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     directions: back === undefined ? [firstDirection] : [firstDirection, back],
     trip: savedTrip,
     origin: 'saved',
+    knownUntil_s: null,
     run: { ...runSettings(story.settings.start_utc, story.settings.duration_s), run_start_s: story.run_start_s },
   };
 
@@ -396,6 +420,8 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
   }
 
   let lastTrip: Trip | null = null;
+  /** The run on screen before the first part of a new one replaced it, until that one ends. */
+  let before: Shown | null = null;
 
   async function compute(): Promise<void> {
     if (client === null) return;
@@ -420,9 +446,31 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
       setStatus('progress', phase === 'loading' ? `Loading the simulator… ${pct}%` : `Working out the route… ${pct}%`, { fraction });
     };
     onProgress(client.loaded ? 'running' : 'loading', 0);
+    const names = pointNames(from, to);
+    const shape: RunShape = { directions: [[names.from, names.to], [names.to, names.from]], strategies, start_utc: span.start_utc, duration_s: span.duration_s };
+    const lookups = lookupsFor(data, names);
+    const computed = (directions: Direction[], knownUntil_s: number | null): Shown => ({ directions, trip, origin: 'computed', knownUntil_s, run: runSettings(span.start_utc, span.duration_s) });
+    /** Show the first rows as soon as the engine has them, and then more. */
+    const onRows = (routesCsv: string): void => {
+      let part: PartialRun | null;
+      try {
+        part = partialDirections(routesCsv, shape, lookups);
+      } catch {
+        // Whatever is wrong is reported at the end of the run, from its whole output.
+        return;
+      }
+      if (part === null) return;
+      const next = computed(part.directions, part.knownUntil_s);
+      if (before === null) {
+        before = shown;
+        showRun(next, true);
+        section.dataset.runState = 'partial';
+        bringIntoView();
+      } else extendRun(next);
+    };
     let result: EngineResult;
     try {
-      result = await client.run({ from, to, ...span, strategies }, onProgress);
+      result = await client.run({ from, to, ...span, strategies }, { onProgress, onRows });
     } catch (error) {
       if (error instanceof EngineFailure && error.kind === 'cancelled') return;
       setRunning(false);
@@ -436,7 +484,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     }
     let directions: Direction[];
     try {
-      directions = directionsFromCsv(result, { directions: [[result.names.from, result.names.to], [result.names.to, result.names.from]], strategies, start_utc: span.start_utc, duration_s: span.duration_s }, lookupsFor(data, result));
+      directions = directionsFromCsv(result, shape, lookups);
     } catch (error) {
       failed(error);
       return;
@@ -445,12 +493,28 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     window.__satsimExplore = { last: { ...result, request: { from, to, ...span } } };
     section.dataset.run = digest(result.routesCsv);
     section.dataset.runState = 'done';
-    showRun({ directions, trip, origin: 'computed', run: runSettings(span.start_utc, span.duration_s) }, true);
-    // On a phone the globe is below the form: bring the result into view.
+    if (before === null) {
+      showRun(computed(directions, null), true);
+      bringIntoView();
+    } else extendRun(computed(directions, null));
+    before = null;
+  }
+
+  /** On a phone the globe is below the form: bring the result into view. */
+  function bringIntoView(): void {
     if (el('.stage-globe').getBoundingClientRect().top > innerHeight) headline.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
+  /** Back to the run that was on screen before a run that did not reach its end. */
+  function goBack(): void {
+    if (before === null) return;
+    const last = before;
+    before = null;
+    showRun(last, true);
+  }
+
   function failed(error: unknown): void {
+    goBack();
     section.dataset.runState = 'error';
     const detail = error instanceof EngineFailure || error instanceof EngineOutputError || error instanceof Error ? error.message : String(error);
     const download = error instanceof EngineFailure && error.kind === 'download';
@@ -466,6 +530,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
       client?.cancel();
       setRunning(false);
       setStatus(null);
+      goBack();
       section.dataset.runState = 'cancelled';
       return;
     }
@@ -500,13 +565,13 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
 
 /** Catalogue numbers and the run's names to the exported files' indices; the two places get
  * numbers after the saved sites (the view only compares them with the direction's ends). */
-function lookupsFor(data: CommonData, result: EngineResult): Lookups {
+function lookupsFor(data: CommonData, names: { from: string; to: string }): Lookups {
   const satellites = new Map(data.satellites.norad.map((n, i) => [n, i]));
   const gateways = new Map(data.sites.flatMap((s, i) => (s.kind === 'gateway' ? [[s.name, i] as [string, number]] : [])));
   const n = data.sites.length;
   return {
     satellite: (norad) => satellites.get(norad),
-    city: (name) => (name === result.names.from ? n : name === result.names.to ? n + 1 : undefined),
+    city: (name) => (name === names.from ? n : name === names.to ? n + 1 : undefined),
     gateway: (name) => gateways.get(name),
   };
 }

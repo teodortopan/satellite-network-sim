@@ -50,6 +50,6 @@ describe('the route state at time t', () => {
 
   it('marks a route change only where an interval follows the one before it without a drop', () => {
     expect(changeSteps(run.intervals)).toEqual([5]);
-    expect(changeSteps(run.intervals)).toHaveLength(run.summary.changes);
+    expect(changeSteps(run.intervals)).toHaveLength(run.summary?.changes as number);
   });
 });

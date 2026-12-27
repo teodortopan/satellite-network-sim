@@ -32,12 +32,13 @@ export class DelayCharts {
   constructor(
     strategies: readonly string[],
     direction: Direction,
+    /** The run's length: the time axis, whether or not the whole run is known yet. */
+    private readonly duration_s: number,
     names: Record<string, string>,
     private readonly onSeek: (t: number) => void,
   ) {
     this.element = document.createElement('div');
     this.element.className = 'delay-charts';
-    const x = Array.from({ length: (direction.strategies[strategies[0] as string] as StrategyRun).delay_ms.length }, (_, i) => i);
     this.yRange = sharedRange(direction, strategies);
     this.rows = strategies.map((strategy) => {
       const element = document.createElement('figure');
@@ -63,7 +64,7 @@ export class DelayCharts {
         plot: null as unknown as ResponsivePlot,
       };
       row.marker.className = 'delay-clock';
-      row.plot = new ResponsivePlot(plotEl, ROW_HEIGHT, (w, h) => this.options(row, w, h), [x, run.delay_ms] as uPlot.AlignedData, (u) => {
+      row.plot = new ResponsivePlot(plotEl, ROW_HEIGHT, (w, h) => this.options(row, w, h), dataOf(run), (u) => {
         u.over.append(row.marker);
         u.over.addEventListener('click', () => {
           const idx = u.cursor.idx;
@@ -79,6 +80,16 @@ export class DelayCharts {
   /** Show only the chosen strategies. */
   setShown(shown: ReadonlySet<string>): void {
     for (const r of this.rows) r.element.hidden = !shown.has(r.strategy);
+  }
+
+  /** The same run, known further. */
+  update(direction: Direction): void {
+    this.yRange = sharedRange(direction, this.rows.map((r) => r.strategy));
+    for (const r of this.rows) {
+      r.run = direction.strategies[r.strategy] as StrategyRun;
+      r.changes = changeSteps(r.run.intervals);
+      r.plot.setData(dataOf(r.run));
+    }
   }
 
   /** Move the clock's mark to story time t. */
@@ -106,7 +117,7 @@ export class DelayCharts {
       height,
       legend: { show: false },
       cursor: { y: false, drag: { x: false, y: false }, points: { show: false } },
-      scales: { x: { time: false }, y: { range: () => this.yRange } },
+      scales: { x: { time: false, range: () => [0, this.duration_s] }, y: { range: () => this.yRange } },
       series: [{}, { stroke: color, width: style.width, dash: [...style.dash], points: { show: false } }],
       axes: [
         { ...AXIS, size: 30, values: (_u, ticks) => ticks.map((v) => `${v} s`) },
@@ -125,6 +136,11 @@ export class DelayCharts {
       },
     };
   }
+}
+
+/** The delay at every step known so far, over the steps. */
+function dataOf(run: StrategyRun): uPlot.AlignedData {
+  return [run.delay_ms.map((_, i) => i), run.delay_ms];
 }
 
 /** The delay axis shared by every row of a direction: the lowest and highest delay shown. */
