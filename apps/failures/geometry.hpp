@@ -10,6 +10,7 @@
 
 #include "inputs/inputs.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 #include "satsim/topology/ground_links.hpp"
 #include "satsim/topology/link_state.hpp"
@@ -61,9 +62,11 @@ class Geometry {
 /// on, frames::sun_direction_ecef of the step (as topology::LinkStateEvaluator). Lock-on is not
 /// applied (the failures program's lock-on is the acquisition time).
 ///
-/// The last `cache_steps` steps asked for are kept. A step with no Earth-orientation values
-/// (prepare_inputs checked every step of the run and its look-ahead, so only a step beyond
-/// them) has no positions and no ground links, and error() names it.
+/// The last `cache_steps` steps asked for with at() are kept. link_state() reads a kept step; for
+/// any other it works out the two satellites alone and keeps nothing (whoever wants every link
+/// of a step calls at() first), with the same result to the last bit. A step with no
+/// Earth-orientation values (prepare_inputs checked every step of the run and its look-ahead, so
+/// only a step beyond them) has no positions and no ground links, and error() names it.
 class SnapshotGeometry final : public Geometry {
  public:
   /// `inputs` must outlive the geometry. cache_steps >= 1 (raised to 1).
@@ -84,7 +87,13 @@ class SnapshotGeometry final : public Geometry {
     std::optional<Eigen::Vector3d> sun_direction_ecef = std::nullopt;
   };
 
+  /// The kept step, now the most recently used, or nullptr.
+  const Cached* find(std::int64_t step);
   const Cached& cached(std::int64_t step);
+  /// The state of one link at an instant, from its two satellites only.
+  [[nodiscard]] topology::LinkState link_state_alone(
+      const time::UtcTime& utc, const time::EarthOrientation& earth_orientation, std::size_t a,
+      std::size_t b) const;
 
   const app::Inputs* inputs_;
   time::UtcTime start_;

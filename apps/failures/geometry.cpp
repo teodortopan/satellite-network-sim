@@ -2,6 +2,7 @@
 
 #include <Eigen/Core>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -16,7 +17,9 @@
 #include "inputs/inputs.hpp"
 #include "satsim/frames/sun.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/orbit/propagator.hpp"
 #include "satsim/time/earth_orientation.hpp"
+#include "satsim/time/utc_time.hpp"
 #include "satsim/topology/ground_links.hpp"
 #include "satsim/topology/link_state.hpp"
 #include "satsim/topology/positions.hpp"
@@ -56,12 +59,19 @@ SnapshotGeometry::SnapshotGeometry(const app::Inputs& inputs, const app::InputOp
       visibility_(sites_, inputs.working, options.mask),
       cache_steps_(std::max(cache_steps, std::size_t{1})) {}
 
-const SnapshotGeometry::Cached& SnapshotGeometry::cached(std::int64_t step) {
+const SnapshotGeometry::Cached* SnapshotGeometry::find(std::int64_t step) {
   const auto hit = std::find_if(cache_.begin(), cache_.end(),
                                 [&](const std::unique_ptr<Cached>& c) { return c->step == step; });
-  if (hit != cache_.end()) {
-    std::rotate(hit, std::next(hit), cache_.end());
-    return *cache_.back();
+  if (hit == cache_.end()) {
+    return nullptr;
+  }
+  std::rotate(hit, std::next(hit), cache_.end());
+  return cache_.back().get();
+}
+
+const SnapshotGeometry::Cached& SnapshotGeometry::cached(std::int64_t step) {
+  if (const Cached* hit = find(step)) {
+    return *hit;
   }
   const time::UtcTime utc = app::time_of_step(start_, step_ns_, step);
   auto entry = std::make_unique<Cached>(
@@ -102,9 +112,33 @@ const SnapshotGeometry::Cached& SnapshotGeometry::cached(std::int64_t step) {
 const StepGeometry& SnapshotGeometry::at(std::int64_t step) { return cached(step).geometry; }
 
 topology::LinkState SnapshotGeometry::link_state(std::int64_t step, std::size_t a, std::size_t b) {
+  if (find(step) == nullptr) {
+    const time::UtcTime utc = app::time_of_step(start_, step_ns_, step);
+    if (const std::optional<time::EarthOrientation> eop = inputs_->earth_orientation.at(utc)) {
+      return link_state_alone(utc, *eop, a, b);
+    }
+    // Without Earth-orientation values the step below has no positions, and sets error().
+  }
   const Cached& c = cached(step);
   return topology::geometric_link_state(position_of(c.geometry, a), position_of(c.geometry, b),
                                         c.sun_direction_ecef, limits_);
+}
+
+topology::LinkState SnapshotGeometry::link_state_alone(
+    const time::UtcTime& utc, const time::EarthOrientation& earth_orientation, std::size_t a,
+    std::size_t b) const {
+  const std::vector<std::optional<orbit::Propagator>>& all = inputs_->propagators;
+  const auto propagator_of = [&](std::size_t satellite) {
+    return satellite < all.size() ? all[satellite] : std::nullopt;
+  };
+  const std::array<std::optional<orbit::Propagator>, 2> ends = {propagator_of(a), propagator_of(b)};
+  const topology::StepPositions positions = topology::positions_at(ends, utc, earth_orientation);
+  std::optional<Eigen::Vector3d> sun_direction_ecef;
+  if (limits_.sun_exclusion_rad) {
+    sun_direction_ecef = frames::sun_direction_ecef(utc, earth_orientation);
+  }
+  return topology::geometric_link_state(positions.position_ecef_km[0],
+                                        positions.position_ecef_km[1], sun_direction_ecef, limits_);
 }
 
 }  // namespace satsim::failures_app
