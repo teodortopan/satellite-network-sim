@@ -33,7 +33,7 @@ export interface Manifest {
   engine: EngineManifest;
 }
 
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 const FLOAT_BYTES = 4;
 
 export function parseManifest(value: unknown, c: Check): Manifest {
@@ -74,7 +74,8 @@ export function parseManifest(value: unknown, c: Check): Manifest {
     };
   });
 
-  let next = 0;
+  // Two neighbouring files both hold the sample where they meet.
+  let last = 0;
   const positions = c.list(c.field(root, 'positions', ''), 'positions', (item, path) => {
     const p = c.object(item, path);
     const entry = {
@@ -82,10 +83,10 @@ export function parseManifest(value: unknown, c: Check): Manifest {
       first_sample: c.integer(c.field(p, 'first_sample', path), `${path}.first_sample`),
       samples: c.integer(c.field(p, 'samples', path), `${path}.samples`),
     };
-    if (entry.first_sample !== next || entry.samples <= 0) {
-      c.fail(path, `should start at sample ${next} and hold at least one sample`);
+    if (entry.first_sample !== last || entry.samples < 2) {
+      c.fail(path, `should start at sample ${last}, where the file before it ends, and hold at least two samples`);
     }
-    next += entry.samples;
+    last += entry.samples - 1;
     const listed = files.find((f) => f.path === entry.path);
     if (listed === undefined) c.fail(`${path}.path`, `"${entry.path}" is not in files`);
     if (listed.bytes !== entry.samples * satellites * 3 * FLOAT_BYTES) {
@@ -93,8 +94,8 @@ export function parseManifest(value: unknown, c: Check): Manifest {
     }
     return entry;
   });
-  if (next !== settings.samples) {
-    c.fail('positions', `cover ${next} samples, but settings.samples is ${settings.samples}`);
+  if (last !== settings.samples - 1) {
+    c.fail('positions', `end at sample ${last}, but settings.samples is ${settings.samples}`);
   }
 
   const engine = parseEngine(value, c);

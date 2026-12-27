@@ -12,13 +12,16 @@ runners, so a mistake in their parsing or conversion cannot hide itself. Compare
   - every satellite's catalogue number, name, shell, plane and place in the plane with the
     `constellation` CSV (the satellites in planes, in catalogue order), every ground site with
     data/ground/;
-  - every position sample with the `propagate` CSV, bit for bit as a 32-bit float (NaN where
-    the CSV has no row);
+  - every position sample of every position file with the `propagate` CSV, bit for bit as a
+    32-bit float (NaN where the CSV has no row), and that the files cover the window with
+    neighbours sharing exactly the sample where they meet;
   - every laser link of every pattern with the `--links-out` file;
   - the per-shell table and the link counts with the `constellation` and `topology`
     summaries;
   - the route story: every delay, every interval of one route (rebuilt here from the routes
-    CSV), every drop with the drops CSV, every summary number with the `routing` summary;
+    CSV), every drop with the drops CSV, every summary number with the `routing` summary, and
+    the settings with the summary's own lines; the landing page's run the same way, and that it
+    is the route story's first pair for the first ten minutes at most;
   - the failure story: every interval of every lane with the events CSV, every plan with the
     routes CSV, every fact with the facts CSV, the first flood instant of every satellite and
     site (worked out here from the floods CSV), every measure with the measures CSV and with
@@ -32,9 +35,9 @@ runners, so a mistake in their parsing or conversion cannot hide itself. Compare
   - the engine in the page (engine/): the WebAssembly program byte for byte with the build in
     --engine (default build/wasm/bin), every input byte for byte with the snapshot's and the
     ground data's own file, the manifest's `engine` block (its file lists, the settings against
-    the route story's, the on-demand strategies, its window against the position window, and
+    the landing page's run, the on-demand strategies, its window against the position window, and
     every flag of its argument list against those settings). That the program reproduces the
-    route story is dashboard/scripts/check-engine.ts's job, not this one's;
+    saved runs is dashboard/scripts/check-engine.ts's job, not this one's;
   - places.json byte for byte with data/ground/places/places.json.
 
 Whole numbers and names must be equal; decimals must equal the number the program wrote
@@ -228,7 +231,8 @@ def same_bytes(check: Check, data: Path, exported: str, original: Path) -> None:
 
 
 def check_engine(check: Check, data: Path, manifest: dict, story: dict, engine: Path) -> None:
-    """The engine/ files and the manifest's engine block (see the module docstring)."""
+    """The engine/ files and the manifest's engine block (see the module docstring); `story` is
+    the landing page's saved run, whose settings a run made in the page has."""
     file = "manifest.json"
     block = manifest.get("engine")
     if not isinstance(block, dict):
@@ -379,20 +383,27 @@ def check_sites(check: Check, sites: list[dict]) -> None:
 
 
 def read_samples(data: Path, manifest: dict, satellites: int) -> np.ndarray | None:
+    """Every sample of the window, or None if the files do not cover it as the format says:
+    each file starts at the sample where the one before it ends, and holds that sample too."""
     settings = manifest["settings"]
     samples = settings["window_s"] // settings["sample_step_s"] + 1
     if settings["samples"] != samples:
         return None
-    chunks, expected_first = [], 0
+    chunks, last = [], 0
     for entry in manifest["positions"]:
-        if entry["first_sample"] != expected_first:
+        if entry["first_sample"] != last or entry["samples"] < 2:
             return None
         raw = (data / entry["path"]).read_bytes()
         if len(raw) != entry["samples"] * satellites * 12:
             return None
-        chunks.append(np.frombuffer(raw, dtype="<f4").reshape(entry["samples"], satellites, 3))
-        expected_first += entry["samples"]
-    if expected_first != samples:
+        chunk = np.frombuffer(raw, dtype="<f4").reshape(entry["samples"], satellites, 3)
+        if chunks:
+            if chunks[-1][-1].tobytes() != chunk[0].tobytes():
+                return None
+            chunk = chunk[1:]
+        chunks.append(chunk)
+        last += entry["samples"] - 1
+    if last != samples - 1:
         return None
     return np.concatenate(chunks)
 
@@ -430,7 +441,7 @@ def check_positions(check: Check, samples, res: Path, manifest: dict, norads: li
             "positions",
             "samples",
             manifest["positions"],
-            "files covering every sample once, of the satellites' size",
+            "files covering every sample, sharing the one where they meet, of the right size",
         )
         return
     xyz, seen = engine_positions(
@@ -613,17 +624,64 @@ def routing_summary(text: str) -> dict:
     return found
 
 
+def route_story(check: Check, load) -> dict:
+    """The route story with each direction read from its own file."""
+    story = load("story-route.json")
+    directions = []
+    for i, entry in enumerate(story["directions"]):
+        d = load(entry["file"])
+        for end in ("from", "to"):
+            check.same("story-route.json", f"direction {i}", end, entry[end], d[end])
+        directions.append(d)
+    return {**story, "directions": directions}
+
+
+def check_try(check: Check, story: dict, route: dict, window_s: int) -> None:
+    """What makes the landing page's run the landing page's (its numbers: check_route)."""
+    file, settings = "story-try.json", story["settings"]
+    check.same(file, "settings", "strategies", settings["strategies"], ENGINE_STRATEGIES)
+    check.same(file, "settings", "planner", settings["planner"], "whole-interval")
+    check.same(file, "settings", "duration_s", settings["duration_s"], min(600, window_s))
+    first = route["directions"][0]
+    ends = [first["from"], first["to"]]
+    pairs = [[d["from"], d["to"]] for d in story["directions"]]
+    check.same(file, "-", "directions", pairs, [ends, ends[::-1]])
+
+
+def check_route_settings(check: Check, file: str, settings: dict, summary: str) -> None:
+    """The settings against the summary's lines that state them."""
+    planning = re.search(r"re-plan every (\S+) s, planner (\S+), .*backup (on|off)", summary)
+    model = re.search(r"settings: pattern (\S+), model (\S+),", summary)
+    strategies = re.search(r"^  strategies: (.*)$", summary, re.M)
+    if planning is None or model is None or strategies is None:
+        check.differ(file, "settings", "summary", settings, "no planning or settings line")
+        return
+    check.whole(file, "settings", "replan_s", settings["replan_s"], planning[1])
+    check.same(file, "settings", "planner", settings["planner"], planning[2])
+    check.same(file, "settings", "backup", settings["backup"], planning[3])
+    check.same(file, "settings", "pattern", settings["pattern"], model[1])
+    check.same(file, "settings", "model", settings["model"], model[2])
+    check.same(file, "settings", "strategies", settings["strategies"], strategies[1].split())
+
+
 def check_route(
-    check: Check, story: dict, res: Path, names: Names, window_start: str, window_s: int
+    check: Check,
+    file: str,
+    story: dict,
+    res: Path,
+    names: Names,
+    window_start: str,
+    window_s: int,
 ) -> None:
-    file = "story-route.json"
     settings = story["settings"]
     start, duration = settings["start_utc"], settings["duration_s"]
     check.same(file, "-", "run_start_s", story["run_start_s"], after(start, window_start))
     inside(check, file, "-", story["run_start_s"], duration, window_s)
     routes = rows_of(res / story["sources"]["routes"])
     drops = rows_of(res / story["sources"]["drops"])
-    summary = routing_summary((res / story["sources"]["summary"]).read_text(encoding="utf-8"))
+    summary_text = (res / story["sources"]["summary"]).read_text(encoding="utf-8")
+    check_route_settings(check, file, settings, summary_text)
+    summary = routing_summary(summary_text)
     by_lane: dict[tuple, list[dict]] = {}
     for r in routes:
         by_lane.setdefault((r["from"], r["to"], r["strategy"]), []).append(r)
@@ -1125,8 +1183,11 @@ def main(argv: list[str]) -> int:
             manifest["settings"]["error_window_s"],
             f"at most {window_s}",
         )
-    check_route(check, load("story-route.json"), res, names, window_start, window_s)
-    check_engine(check, args.data, manifest, load("story-route.json"), args.engine)
+    route, landing = route_story(check, load), load("story-try.json")
+    check_route(check, "story-route.json", route, res, names, window_start, window_s)
+    check_route(check, "story-try.json", landing, res, names, window_start, window_s)
+    check_try(check, landing, route, window_s)
+    check_engine(check, args.data, manifest, landing, args.engine)
     if "places.json" not in {f["path"] for f in manifest["files"]}:
         check.differ("manifest.json", "files", "places.json", "missing", "listed")
     same_bytes(check, args.data, "places.json", PLACES)

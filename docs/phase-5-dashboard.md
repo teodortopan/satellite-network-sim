@@ -116,11 +116,15 @@ Everything is under `dashboard/public/data/`, which is ignored by git.
   indices, for `plus-grid`, `three` and `six`.
 - `positions-<n>.bin`: positions in the Earth-fixed frame (ECEF) in kilometres, as 32-bit
   little-endian floats, sample after sample, satellite after satellite, three numbers each.
-  A file is cut before it reaches 25 MiB. The manifest gives each file's first sample and
+  A file covers ten minutes and shares its last sample with the next file, so any time needs
+  one file only and a page downloads just the minutes it plays (Phase 7; before that the
+  window was three files of about 8 MB). The manifest gives each file's first sample and
   number of samples. A satellite whose propagation failed at a sample has three NaN there and
   is not drawn.
 - `story-failure.json`, `story-route.json`, `story-constellation.json`,
-  `story-resilience.json`: one file per story (4.5 to 4.8).
+  `story-resilience.json`: one file per story (4.5 to 4.8). The route story's file lists its
+  directions, and each direction is a file of its own, `story-route-<n>.json`, downloaded when
+  it is chosen.
 
 Times in the story files are seconds from the window start, as the engine writes them. A
 satellite is named by its index in `satellites.json`, a ground site by its index in
@@ -160,7 +164,8 @@ not drawn for that step. The clock never runs outside the window, so nothing is 
 - **Clock.** Play, pause, a speed slider (1x to 600x simulated seconds per real second), and
   a time bar to move anywhere in the story's window. A story can mark spans as slow motion
   with a fixed speed; while the clock is in such a span the speed shown on screen is the slow
-  one, with the label "slow motion". Moving the time bar by hand always works.
+  one, with the label "slow motion". Moving the time bar by hand always works. Where the
+  positions of the clock's time are not downloaded yet the clock waits there and says so.
 - **Globe.** A dark sphere with Natural Earth land outlines. All satellites are one points
   object, coloured by shell. Laser links are line segments between interpolated positions.
   A route is drawn as a thicker line through its sites and satellites. Ground sites are

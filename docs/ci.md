@@ -149,8 +149,8 @@ the build and the browser test. Measured in a cloud session (4 cores, 2026-11-23
 WebAssembly build and the Phase 6 tests): 2 minutes 28 seconds once the programs are built.
 
 The engine check (`docs/phase-6-playground.md` 3.4) runs the exported WebAssembly program in
-Node twice. The saved pair with the saved story's settings, turned into the story's shape by
-the page's own converter, must reproduce `story-route.json`. A run between two free points
+Node three times. The saved pair with the settings of each of the two saved runs, turned into the story's shape by
+the page's own converter, must reproduce the page's two saved runs, `story-try.json` and the first pair of `story-route.json`. A run between two free points
 must equal the native `routing` program's output for the same arguments. Routes, drops,
 causes and counts must be equal and delays within 1e-9 ms; the delays differ in the last
 digits (4.3e-14 ms measured) because WebAssembly's maths library is not glibc's.

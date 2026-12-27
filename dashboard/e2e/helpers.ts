@@ -12,7 +12,7 @@ import { expect, type Page } from '@playwright/test';
 
 export const DATA = resolve('dist/data');
 export const manifest = JSON.parse(readFileSync(resolve(DATA, 'manifest.json'), 'utf8')) as {
-  settings: { mode: string; window_start_utc: string };
+  settings: { mode: string; window_start_utc: string; sample_step_s: number };
 };
 export const RESULTS = resolve(process.env.SATSIM_RESULTS ?? `../results/dashboard/${manifest.settings.mode}`);
 export const SCREENSHOTS = resolve('../docs/img/phase-5');

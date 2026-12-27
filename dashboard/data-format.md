@@ -20,12 +20,12 @@ The files `python/export_dashboard.py` writes into `dashboard/public/data/` (spe
   - **Window time:** seconds from the window start, `manifest.settings.window_start_utc`.
     Position samples are on it. It runs from 0 to `manifest.settings.window_s`.
   - **Story time:** seconds from the start of that story's engine run, as the engine writes
-    them (`story-route.json` and every scenario of `story-failure.json`). Each of these gives
+    them (`story-try.json`, `story-route.json` and every scenario of `story-failure.json`). Each of these gives
     `run_start_s`, its run's start in window time, so **window time = `run_start_s` + story
     time**. `story-resilience.json` steps are single instants and give `t_s` directly in
     window time.
 
-  | Export | Window start (UTC) | `window_s` | Route story `run_start_s` | Failure story `run_start_s` | Resilience step `t_s` |
+  | Export | Window start (UTC) | `window_s` | Landing page and route story `run_start_s` | Failure story `run_start_s` | Resilience step `t_s` |
   |---|---|---|---|---|---|
   | full | 2026-11-18T21:15:00 (the plan time) | 7200 | 0 | 930 | 300 (T0, 21:20:00) |
   | small | 2026-11-18T21:30:30 (the failure run's start) | 420 | 0 | 0 | 67 (T1, 21:31:37) |
@@ -60,7 +60,7 @@ Loaded first; every other file is reached through it.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `format_version` | integer | `1` |
+| `format_version` | integer | `2` (1 had one position file and one route-story file) |
 | `snapshot` | string | The snapshot date, `2026-11-18` (`data/starlink/<date>/`) |
 | `ground` | string | The ground-data date, `2026-11-19` (`data/ground/<date>/`) |
 | `settings.mode` | `"small"` or `"full"` | Which export |
@@ -72,7 +72,7 @@ Loaded first; every other file is reached through it.
 | `settings.error_window_s` | integer | The span over which the interpolation error was measured, from the window start: 600 (full) or 420 (small) |
 | `settings.error_step_s` | integer | The step of that measurement: 1 |
 | `satellites` | integer | Number of satellites, `N` below (8,395) |
-| `positions` | array | One entry per position file, in sample order: `path` (string), `first_sample` (integer, index of its first sample), `samples` (integer). Together they cover samples `0 .. samples - 1` exactly once |
+| `positions` | array | One entry per position file, in sample order: `path` (string), `first_sample` (integer, index of its first sample), `samples` (integer). Together they cover samples `0 .. samples - 1`; each file starts at the sample where the one before it ends, and both hold that sample, so every moment lies between two samples of one file |
 | `files` | array | Every other file of the export (position files and the files under `engine/` included, the manifest itself not): `path` (string, relative to the manifest, `/` between directories), `bytes` (integer), `sha256` (string, lower-case hex) |
 | `engine` | object | The routing program in WebAssembly and its inputs; see [The engine](#the-engine-engine) |
 
@@ -145,8 +145,9 @@ float index of (sample s, satellite i, axis a) in the file =
     ((s - first_sample) * N + i) * 3 + a          a: 0 = x, 1 = y, 2 = z
 ```
 
-Sample `s` is at window time `s * sample_step_s`. A file holds whole samples and is under
-25 MiB (`bytes = samples * N * 12`). A satellite with no position at a sample (its propagation
+Sample `s` is at window time `s * sample_step_s`. A file covers 600 s of the window (180 s in
+the small export; the last one what is left), both ends included, so the page loads only the
+minutes it shows. It holds whole samples and is under 25 MiB (`bytes = samples * N * 12`). A satellite with no position at a sample (its propagation
 failed) has three NaN there and is not drawn for the steps that touch that sample.
 
 **Interpolation** (spec 4.3), between samples `s0` and `s1 = s0 + 1` at `t0` and `t1`, for
@@ -170,14 +171,22 @@ printed by the data check (median and largest; it fails above 1 km).
 | `shells` | array | One per shell, in `satellites.json` `shells` order, as the `constellation` summary prints it: `shell` (string), `inclination_deg` (the band's centre), `inclination_tolerance_deg` (half-width), `height_min_km`, `height_max_km` (the height band), `plane_gap_deg`, `min_plane_size` (integer; smaller groups are not planes), `satellites_in_bands` (integer), `satellites_in_planes` (integer), `planes` (integer), `plane_size_min` (integer), `plane_size_median` (number), `plane_size_max` (integer) |
 | `patterns` | array | One per pattern, `plus-grid`, `three`, `six`: `pattern`, `links` (integer, from the `topology` summary), `by_kind` (object: `in_plane`, `cross_plane`, `second_cross_plane` to integer), `file` (`links-<pattern>.json`) |
 
-## `story-route.json` (spec 4.6)
+## `story-try.json` and `story-route.json` (spec 4.6)
+
+Two saved `routing` runs. `story-try.json` is the landing page's: the first study pair (New
+York and London), both directions in the same file, for the window's first 600 s (420 in the
+small export), with the settings of every run made in the page. `story-route.json` is the
+route story's: it holds the settings, and names one file per direction with that direction's
+data, `story-route-<n>.json`.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `sources` | object | `routes`, `drops`, `summary`: the engine files |
-| `settings` | object | `model` (`best-case`), `pattern` (`three`), `replan_s` (15), `planner` (`start`), `backup` (`on`), `step_s` (1), `start_utc`, `duration_s` (7200 full, 420 small), `strategies` (array of string: `lowest-delay`, `keep-until-broken`, `longest-lived`, `threshold:2ms`) |
+| `settings` | object | `model` (`best-case`), `pattern` (`three`), `replan_s` (15), `planner`, `backup` (`on`), `step_s` (1), `start_utc`, `duration_s`, `strategies` (array of string). Landing page: `planner` `whole-interval` (it uses only links predicted to stay up until the next re-plan), 600 s (420 small), the engine block's strategies. Route story: `planner` `start` (it looks only at the moment of the re-plan), 7200 s (420 small), those and `longest-lived` |
 | `run_start_s` | number | The run's start in window time (0 in both exports) |
-| `directions` | array | One per direction (each pair both ways): `from`, `to` (`site:city`), `strategies` (object keyed by strategy name) |
+| `directions` | array | One per direction (each pair both ways). `story-try.json`: a direction, below. `story-route.json`: `from`, `to` (`site:city`) and `file` (`story-route-<n>.json`), the file whose whole content is that direction |
+
+A direction is `from`, `to` (`site:city`) and `strategies` (object keyed by strategy name).
 
 Per strategy:
 
@@ -289,9 +298,9 @@ also be out of sight at an instant, and no program writes that. The page labels 
 
 The routing program compiled to WebAssembly (`apps/routing_wasm`, built by `scripts/ci.sh`
 into `build/wasm/bin`) and the inputs it reads, so the page can follow the route between any
-two points with the route story's settings. `src/engine/run.ts` runs it and
-`src/engine/from-csv.ts` turns its output into the route story's `directions`;
-`scripts/check-engine.ts` holds both to the route story and to the native program.
+two points with the landing page's settings. `src/engine/run.ts` runs it and
+`src/engine/from-csv.ts` turns its output into directions like `story-try.json`'s;
+`scripts/check-engine.ts` holds both to the two saved runs and to the native program.
 
 | File | What |
 |---|---|
@@ -305,10 +314,10 @@ The data check verifies every one byte for byte with its original. The manifest'
 |---|---|---|
 | `program` | object | `js`, `wasm`: the two program files' paths |
 | `snapshot`, `ground` | array of string | The input files' paths, written into the program's in-memory file system as the directories `--snapshot` and `--ground` name |
-| `settings` | object | The route story's: `model` (`best-case`), `pattern` (`three`), `replan_s` (15), `planner` (`start`), `backup` (`on`), `step_s` (1), `plan_time_utc` (the plan time), `roles` (`study`) |
+| `settings` | object | The landing page's: `model` (`best-case`), `pattern` (`three`), `replan_s` (15), `planner` (`whole-interval`), `backup` (`on`), `step_s` (1), `plan_time_utc` (the plan time), `roles` (`study`) |
 | `strategies` | array of string | The strategies of a run between two chosen points: `lowest-delay`, `keep-until-broken`, `threshold:2ms` (longest-lived needs the most memory and time) |
 | `window` | object | `start_utc`, `duration_s`: a run must lie inside it; the position window (`settings.window_start_utc`, `settings.window_s`) |
-| `arguments` | array of string | The route story's `routing` arguments, with `{snapshot}`, `{ground}`, `{cities}` (a one-pair cities file), `{start_utc}`, `{duration_s}`, `{strategies}` (comma-separated) and `{drops}` (the drops CSV's path) in place of what a run chooses; `--out -` sends the routes CSV to the program's counted output |
+| `arguments` | array of string | The landing page's `routing` arguments, with `{snapshot}`, `{ground}`, `{cities}` (a one-pair cities file), `{start_utc}`, `{duration_s}`, `{strategies}` (comma-separated) and `{drops}` (the drops CSV's path) in place of what a run chooses; `--out -` sends the routes CSV to the program's counted output |
 
 The program reads its arguments from `callMain` and writes `/run/routes.csv` (counting its
 lines into `Module.onRoutesLine`, for progress), `/run/summary.txt` and `/run/messages.txt`;

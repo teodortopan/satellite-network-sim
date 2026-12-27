@@ -28,6 +28,9 @@ export interface ClockOptions {
 
 export class Clock {
   readonly duration_s: number;
+  /** The clock does not play past this time (it stays playing and waits there): how far the
+   * data it needs has been loaded. Moving the time bar by hand may go further. */
+  playUntil = Number.POSITIVE_INFINITY;
   private readonly spans: readonly Span[];
   private readonly holdPoint: Hold | null;
   private time = 0;
@@ -71,9 +74,14 @@ export class Clock {
     return this.holdLeft_s > 0;
   }
 
-  /** Simulated seconds per real second right now (0 while paused or holding). */
+  /** True while the playing clock stands at playUntil. */
+  get waiting(): boolean {
+    return this.isPlaying && !this.holding && this.time >= this.playUntil;
+  }
+
+  /** Simulated seconds per real second right now (0 while paused, holding or waiting). */
   get effectiveSpeed(): number {
-    if (!this.isPlaying || this.holding) return 0;
+    if (!this.isPlaying || this.holding || this.waiting) return 0;
     return this.speedAt(this.time);
   }
 
@@ -111,6 +119,7 @@ export class Clock {
         this.isPlaying = false;
         break;
       }
+      if (this.time >= this.playUntil) break;
       const speed = this.speedAt(this.time);
       const next = this.nextBoundary(this.time);
       const needed = (next - this.time) / speed;
@@ -138,9 +147,9 @@ export class Clock {
     return span === null ? this.chosen : Math.min(this.chosen, span.speed);
   }
 
-  /** The first instant after t where the speed may change, the clock may hold, or the window ends. */
+  /** The first instant after t where the speed may change, the clock may hold or wait, or the window ends. */
   private nextBoundary(t: number): number {
-    let next = this.duration_s;
+    let next = Math.min(this.duration_s, this.playUntil);
     for (const s of this.spans) {
       if (s.from_s > t) next = Math.min(next, s.from_s);
       if (s.to_s > t) next = Math.min(next, s.to_s);

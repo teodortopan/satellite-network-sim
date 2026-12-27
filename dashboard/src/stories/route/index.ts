@@ -10,7 +10,7 @@ import { dropdown, segmented } from '../../ui/controls';
 import { fillFold, introMarkup, legendList } from '../../ui/intro';
 import { patternWords } from '../../ui/words';
 import type { Story, StoryContext } from '../story';
-import { parseRouteStory, type Direction, type RouteStory } from './data';
+import { parseDirectionFile, parseRouteIndex, type Direction, type DirectionEntry, type RouteIndex } from './data';
 import { RouteView, STRATEGY_NOTES, strategySwatch, strategyTitle, type Endpoint } from './view';
 
 export { STRATEGY_TITLES } from './view';
@@ -23,8 +23,8 @@ export const routeStory: Story = {
 };
 
 /** The pairs of the story file: each unordered pair once, with its two directions. */
-function pairsOf(story: RouteStory): { a: number; b: number; directions: Direction[] }[] {
-  const pairs: { a: number; b: number; directions: Direction[] }[] = [];
+function pairsOf(story: RouteIndex): { a: number; b: number; directions: DirectionEntry[] }[] {
+  const pairs: { a: number; b: number; directions: DirectionEntry[] }[] = [];
   for (const d of story.directions) {
     const pair = pairs.find((p) => (p.a === d.from && p.b === d.to) || (p.a === d.to && p.b === d.from));
     if (pair === undefined) pairs.push({ a: d.from, b: d.to, directions: [d] });
@@ -36,9 +36,24 @@ function pairsOf(story: RouteStory): { a: number; b: number; directions: Directi
 async function mount({ data, root }: StoryContext): Promise<() => void> {
   const { manifest } = data.source;
   const story = await data.source.json('story-route.json', (v, c) =>
-    parseRouteStory(v, c, manifest.satellites, data.sites, manifest.settings.window_s),
+    parseRouteIndex(v, c, data.sites, manifest.settings.window_s),
   );
-  const links = await data.source.json(`links-${story.settings.pattern}.json`, (v, c) => parseLinks(v, c, manifest.satellites));
+  /** A direction's data, downloaded the first time it is shown (again after a failure). */
+  const loaded = new Map<string, Promise<Direction>>();
+  const load = (entry: DirectionEntry): Promise<Direction> => {
+    let direction = loaded.get(entry.file);
+    if (direction === undefined) {
+      direction = data.source.json(entry.file, (v, c) => parseDirectionFile(v, c, story, entry, manifest.satellites, data.sites));
+      loaded.set(entry.file, direction);
+      direction.catch(() => loaded.delete(entry.file));
+    }
+    return direction;
+  };
+  const [first, links] = await Promise.all([
+    load(story.directions[0] as DirectionEntry),
+    data.source.json(`links-${story.settings.pattern}.json`, (v, c) => parseLinks(v, c, manifest.satellites)),
+    data.positions.load(story.run_start_s),
+  ]);
   const name = (i: number): string => data.sites[i]?.name ?? '';
   const endpoint = (i: number): Endpoint => {
     const s = data.sites[i];
@@ -52,7 +67,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     </section>`;
   const el = (selector: string): HTMLElement => root.querySelector(selector) as HTMLElement;
   const section = el('.story');
-  writeText(root, story, data);
+  writeText(root, story, first, data);
 
   const view = new RouteView(el('.view-host'), data, links);
   const pairs = pairsOf(story);
@@ -64,25 +79,44 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     (i) => {
       pairIndex = i;
       dirIndex = 0;
-      showDirection();
+      void showDirection();
     },
   );
   const dirHost = document.createElement('div');
-  view.controls.append(pairMenu, dirHost);
+  const loadNote = document.createElement('p');
+  loadNote.className = 'panel-note load-note';
+  loadNote.setAttribute('role', 'status');
+  loadNote.hidden = true;
+  view.controls.append(pairMenu, dirHost, loadNote);
+  let gone = false;
 
-  function showDirection(): void {
+  async function showDirection(): Promise<void> {
     const pair = pairs[pairIndex] as (typeof pairs)[number];
-    const direction = pair.directions[dirIndex] as Direction;
+    const entry = pair.directions[dirIndex] as DirectionEntry;
     const menu = segmented(
       'Direction',
       pair.directions.map((d, i) => ({ value: String(i), text: `${name(d.from)} to ${name(d.to)}` })),
       (i) => {
         dirIndex = i;
-        showDirection();
+        void showDirection();
       },
     );
     menu.select(dirIndex);
     dirHost.replaceChildren(menu.element);
+    const trip = `${name(entry.from)} to ${name(entry.to)}`;
+    loadNote.textContent = `Loading ${trip}…`;
+    loadNote.hidden = false;
+    let direction: Direction;
+    try {
+      direction = await load(entry);
+    } catch (error) {
+      if (gone || !chosen()) return;
+      loadNote.textContent = `${trip} could not be loaded (${error instanceof Error ? error.message : String(error)}). The connection on screen is still the one before; choose it again to try once more.`;
+      return;
+    }
+    // Another one was chosen while this one loaded.
+    if (gone || !chosen()) return;
+    loadNote.hidden = true;
     section.dataset.from = name(direction.from);
     section.dataset.to = name(direction.to);
     view.show({
@@ -92,20 +126,24 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
       from: endpoint(direction.from),
       to: endpoint(direction.to),
     });
+
+    function chosen(): boolean {
+      return pairs[pairIndex]?.directions[dirIndex] === entry;
+    }
   }
-  showDirection();
+  await showDirection();
 
   return () => {
+    gone = true;
     view.dispose();
     root.replaceChildren();
   };
 }
 
 /** The story's words: what is shown, how to read it, and the main result for the first pair. */
-function writeText(root: HTMLElement, story: RouteStory, data: CommonData): void {
+function writeText(root: HTMLElement, story: RouteIndex, first: Direction, data: CommonData): void {
   const q = (selector: string): HTMLElement => root.querySelector(selector) as HTMLElement;
   const name = (i: number): string => data.sites[i]?.name ?? '';
-  const first = story.directions[0] as Direction;
   const strategies = story.settings.strategies;
   q('.lede').textContent =
     `A message from ${name(first.from)} to ${name(first.to)} goes up to a satellite, jumps from satellite to satellite ` +

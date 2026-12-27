@@ -9,6 +9,7 @@
 import { BufferAttribute, DynamicDrawUsage, type Points } from 'three';
 import { Clock } from '../../clock/clock';
 import { ClockView } from '../../clock/clock-view';
+import { gateByPositions } from '../../clock/position-gate';
 import type { CommonData, Links } from '../../data/common';
 import { formatCount, formatMs, formatSeconds } from '../../format';
 import { dotGeometry, dots, shapeArray, type ThickPath } from '../../globe/layers';
@@ -441,20 +442,19 @@ export class RouteView {
   private frame(real_s: number): void {
     const c = this.current;
     if (c !== null) {
+      const notice = gateByPositions(c.clock, this.data.positions, c.run.run_start_s);
       c.clock.tick(real_s);
-      if (c.clock.t !== this.drawn_t) {
-        this.drawn_t = c.clock.t;
-        this.draw(c, c.clock.t);
-      }
-      c.clockView.update();
+      if (c.clock.t !== this.drawn_t && this.draw(c, c.clock.t)) this.drawn_t = c.clock.t;
+      c.clockView.update(notice);
     }
     this.stage.render();
-    document.body.dataset.ready = 'true';
+    if (!Number.isNaN(this.drawn_t)) document.body.dataset.ready = 'true';
   }
 
-  private draw(c: Shown, t: number): void {
+  /** Draw the run at time `t`; false, drawing nothing, while its positions are not loaded. */
+  private draw(c: Shown, t: number): boolean {
     const { run } = c;
-    this.field.update(run.run_start_s + t);
+    if (!this.field.update(run.run_start_s + t)) return false;
     for (const [s, path] of this.lines) {
       if (!c.strategies.includes(s)) {
         path.object.visible = false;
@@ -496,6 +496,7 @@ export class RouteView {
     this.causePosition.needsUpdate = true;
     this.causeDots.geometry.setDrawRange(0, causes);
     c.charts.setTime(t);
+    return true;
   }
 
   /** The placer's number of a `city` drop element: one of the two ends. */

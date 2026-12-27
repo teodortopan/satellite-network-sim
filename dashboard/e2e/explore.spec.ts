@@ -18,7 +18,7 @@ interface EngineBlock {
 const engine = (readData('manifest.json') as { engine: EngineBlock }).engine;
 const DURATION = Math.min(600, engine.window.duration_s);
 const sites = (readData('sites.json') as { sites: { name: string; lat_deg: number; lon_deg: number }[] }).sites;
-const story = readData('story-route.json') as { directions: { from: number; to: number }[] };
+const story = readData('story-try.json') as { directions: { from: number; to: number }[] };
 const RUN_TIMEOUT = 120_000;
 
 interface LastRun {
@@ -37,6 +37,28 @@ function digest(text: string): string {
     h = Math.imul(h, 0x01000193);
   }
   return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/** The page with the route planner that looks only at the moment of each re-plan (`start`),
+ * for the saved run (the route story's first pair, as the engine worked it out) and for runs
+ * made in the page. With the page's own planner no place tried has a moment without a
+ * connection in these minutes; with this one there are some, so the page can be seen saying so. */
+async function withGaps(page: Page): Promise<void> {
+  const index = readData('story-route.json') as { settings: { duration_s: number }; directions: { file: string }[] };
+  const directions = index.directions.slice(0, 2).map((d) => {
+    const { strategies, ...ends } = readData(d.file) as { strategies: Record<string, unknown> };
+    return { ...ends, strategies: Object.fromEntries(engine.strategies.map((s) => [s, strategies[s]])) };
+  });
+  const saved = Buffer.from(JSON.stringify({ ...index, settings: { ...index.settings, strategies: engine.strategies }, directions }));
+  const changed = readData('manifest.json') as {
+    files: { path: string; bytes: number }[];
+    engine: { arguments: string[]; settings: { planner: string } };
+  };
+  changed.engine.settings.planner = 'start';
+  changed.engine.arguments[changed.engine.arguments.indexOf('--planner') + 1] = 'start';
+  for (const f of changed.files) if (f.path === 'story-try.json') f.bytes = saved.length;
+  await page.route('**/data/manifest.json', (r) => r.fulfill({ json: changed }));
+  await page.route('**/data/story-try.json', (r) => r.fulfill({ contentType: 'application/json', body: saved }));
 }
 
 async function lastRun(page: Page): Promise<LastRun> {
@@ -287,6 +309,7 @@ test('the same place twice is refused in plain words, and nothing runs', async (
 test('a place at the pole, where satellites are sometimes out of view, says so with the engine’s cause', async ({ page }) => {
   // No point of this snapshot is out of view for the whole run (the polar shell passes over
   // both poles), so this checks the gaps; a run with no connection at all is a unit test.
+  await withGaps(page);
   await page.goto('./#explore?from=North%20Pole,90,0&to=London,51.5072,-0.1275');
   await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
   await waitForRun(page);
@@ -343,6 +366,7 @@ for (const [width, height] of [
     // or three at the next (a route, then no connection), and every change moved the whole
     // page under them, many times a second while it played.
     await page.setViewportSize({ width, height });
+    await withGaps(page);
     await open(page, 'explore');
     await pause(page);
     const heights = (): Promise<Record<string, number>> =>

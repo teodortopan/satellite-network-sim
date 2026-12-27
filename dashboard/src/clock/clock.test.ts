@@ -111,4 +111,23 @@ describe('clock', () => {
     expect(sliderToSpeed(100)).toBe(600);
     expect(sliderToSpeed(speedToSlider(60))).toBeCloseTo(60, -1);
   });
+
+  it('waits, still playing, where the data ends, and goes on when there is more', () => {
+    const c = new Clock({ duration_s: 100, speed: 10 });
+    c.playUntil = 30;
+    c.play();
+    c.tick(5);
+    expect([c.t, c.playing, c.waiting, c.effectiveSpeed]).toEqual([30, true, true, 0]);
+    c.playUntil = 60;
+    expect(c.waiting).toBe(false);
+    c.tick(1);
+    expect(c.t).toBe(40);
+    // By hand the clock goes anywhere, and there it waits.
+    c.seek(80);
+    c.tick(1);
+    expect([c.t, c.waiting]).toEqual([80, true]);
+    c.playUntil = 100;
+    c.tick(10);
+    expect([c.t, c.playing, c.waiting]).toEqual([100, false, false]);
+  });
 });

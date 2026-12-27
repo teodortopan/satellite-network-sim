@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Check, DataError } from '../../data/check';
-import { parseRouteStory } from './data';
+import { parseDirectionFile, parseRouteIndex, parseRouteStory } from './data';
 import { SITES, storyJson } from './fixture';
 
 const parse = (value: unknown): ReturnType<typeof parseRouteStory> =>
@@ -88,5 +88,24 @@ describe('story-route.json checks', () => {
     const story = storyJson();
     story.run_start_s = 410;
     expect(problem(story)).toMatch(/outside the position window/);
+  });
+
+  const indexJson = (): Record<string, unknown> => ({ ...storyJson(), directions: [{ from: 0, to: 1, file: 'story-route-0.json' }] });
+  const directionJson = (): Record<string, unknown> => (storyJson().directions as Record<string, unknown>[])[0] as Record<string, unknown>;
+  const fromFiles = (index: unknown, direction: unknown): ReturnType<typeof parseDirectionFile> => {
+    const story = parseRouteIndex(index, new Check('story-route.json'), SITES, 420);
+    return parseDirectionFile(direction, new Check('story-route-0.json'), story, story.directions[0] as { from: number; to: number; file: string }, 4, SITES);
+  };
+
+  it('read a direction from its own file as from the whole story', () => {
+    expect(fromFiles(indexJson(), directionJson())).toEqual(parse(storyJson()).directions[0]);
+  });
+
+  it('refuse the file of another direction, and a direction file that is wrong', () => {
+    const swapped = { ...directionJson(), from: 1, to: 0 };
+    expect(() => fromFiles(indexJson(), swapped)).toThrow(/story-route.json says 0 and 1/);
+    const short = directionJson();
+    ((short.strategies as Record<string, Run>)['lowest-delay'] as { delay_ms: unknown[] }).delay_ms.pop();
+    expect(() => fromFiles(indexJson(), short)).toThrow(/strategies\.lowest-delay\.delay_ms/);
   });
 });

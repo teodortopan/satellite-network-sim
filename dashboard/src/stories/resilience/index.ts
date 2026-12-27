@@ -85,6 +85,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
   const story = await data.source.json('story-resilience.json', (v, c) =>
     parseResilienceStory(v, c, manifest.satellites, data.sites, manifest.settings.window_s, (p) => (links.get(p)?.pairs.length ?? 0) / 2),
   );
+  await data.positions.load((story.steps[0] as Step).t_s);
 
   root.innerHTML = `
     <section class="story resilience">
@@ -267,9 +268,10 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
   show(0);
 
   const stop = frameLoop(() => {
-    if (fresh) {
+    // Asks for the positions at the step's moment if they are not here yet.
+    if (fresh) data.positions.readyUntil(step.t_s, step.t_s);
+    if (fresh && field.update(step.t_s)) {
       fresh = false;
-      field.update(step.t_s);
       step.routes.forEach((p, i) => {
         const after = afterRecovery(p.reference);
         (routes[i] as ThickPath).set(after.routed ? placer.points(routeNodes(p.from, after.route, p.to)) : []);
@@ -278,7 +280,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
       });
     }
     stage.render();
-    document.body.dataset.ready = 'true';
+    if (!fresh) document.body.dataset.ready = 'true';
   });
 
   return () => {

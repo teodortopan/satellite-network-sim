@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DataError } from './check';
-import { loadCommon, loadPositions, parseLinks, parseSatellites, parseSites } from './common';
+import { loadCommon, parseLinks, parseSatellites, parseSites } from './common';
 import { openData, type Fetcher } from './loader';
+import { PositionStore } from './positions';
 
 const encoder = new TextEncoder();
 
@@ -36,7 +37,7 @@ function exportFiles(): Map<string, Uint8Array<ArrayBuffer>> {
 
 function manifestFor(files: Map<string, Uint8Array<ArrayBuffer>>, sizeOverride: Record<string, number> = {}): unknown {
   return {
-    format_version: 1,
+    format_version: 2,
     snapshot: '2026-11-18',
     ground: '2026-11-19',
     settings: {
@@ -89,7 +90,8 @@ describe('loaders', () => {
     const common = await loadCommon(source);
     expect(common.satellites.name).toEqual(['A', 'B']);
     expect(common.sites[0]?.name).toBe('Paris');
-    expect(Array.from(common.positions.subarray(0, 6))).toEqual([7000, 0, 0, 0, 7000, 0]);
+    const chunk = await common.positions.load(0);
+    expect(Array.from(chunk.data.subarray(0, 6))).toEqual([7000, 0, 0, 0, 7000, 0]);
     const links = await source.json('links-three.json', (v, c) => parseLinks(v, c, 2));
     expect(Array.from(links.pairs)).toEqual([0, 1]);
   });
@@ -108,7 +110,7 @@ describe('loaders', () => {
     const manifest = manifestFor(files) as { files: { path: string; bytes: number }[] };
     files.set('positions-0.bin', new Uint8Array(40));
     const source = await openData('data/', fetcherFor(files, manifest));
-    const error = await refusal(loadPositions(source));
+    const error = await refusal(new PositionStore(source).load(0));
     expect(error.file).toBe('positions-0.bin');
   });
 
@@ -141,6 +143,19 @@ describe('loaders', () => {
     (manifest.positions[0] as { samples: number }).samples = 1;
     const error = await refusal(openData('data/', fetcherFor(files, manifest)));
     expect(error.file).toBe('manifest.json');
+  });
+
+  it('refuse position files that do not share the sample where they meet', async () => {
+    const files = exportFiles();
+    const manifest = manifestFor(files) as { positions: unknown[]; settings: Record<string, number> };
+    files.set('positions-1.bin', new Uint8Array(48));
+    (manifest as unknown as { files: unknown[] }).files.push({ path: 'positions-1.bin', bytes: 48, sha256: '0' });
+    Object.assign(manifest.settings, { window_s: 120, samples: 3 });
+    manifest.positions.push({ path: 'positions-1.bin', first_sample: 1, samples: 2 });
+    expect((await openData('data/', fetcherFor(files, manifest))).manifest.positions).toHaveLength(2);
+    (manifest.positions[1] as { first_sample: number }).first_sample = 2;
+    const error = await refusal(openData('data/', fetcherFor(files, manifest)));
+    expect(error.problem).toBe('positions[1] should start at sample 1, where the file before it ends, and hold at least two samples');
   });
 
   it('read the engine block, and refuse one that names a file not in the export', async () => {

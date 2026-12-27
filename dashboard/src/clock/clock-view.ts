@@ -20,6 +20,11 @@ export function speedToSlider(speed: number): number {
   return Math.round((SLIDER_STEPS * Math.log(speed / MIN_SPEED)) / Math.log(MAX_SPEED / MIN_SPEED));
 }
 
+/** Write a text only when it changes: the clock is redrawn every frame, also while paused. */
+function setText(element: HTMLElement, text: string): void {
+  if (element.textContent !== text) element.textContent = text;
+}
+
 export class ClockView {
   readonly element: HTMLElement;
   private readonly playButton: HTMLButtonElement;
@@ -101,20 +106,27 @@ export class ClockView {
     this.dragging = false;
   };
 
-  /** Bring every readout in line with the clock (called every frame). */
-  update(): void {
+  /** Bring every readout in line with the clock (called every frame). `notice`: why the page
+   * is not showing the clock's time yet, instead of the usual status. */
+  update(notice: string | null = null): void {
     const c = this.clock;
-    this.playButton.textContent = c.playing ? 'Pause' : 'Play';
-    this.playButton.setAttribute('aria-pressed', String(c.playing));
-    if (!this.dragging) this.bar.value = String(c.t);
-    this.time.textContent = formatClock(c.t, c.span !== null);
-    this.element.dataset.t = String(c.t);
-    this.speedLabel.textContent = formatSpeed(c.speed);
+    setText(this.playButton, c.playing ? 'Pause' : 'Play');
+    const pressed = String(c.playing);
+    if (this.playButton.getAttribute('aria-pressed') !== pressed) this.playButton.setAttribute('aria-pressed', pressed);
+    const t = String(c.t);
+    if (this.element.dataset.t !== t) {
+      if (!this.dragging) this.bar.value = t;
+      this.element.dataset.t = t;
+    }
+    setText(this.time, formatClock(c.t, c.span !== null));
+    setText(this.speedLabel, formatSpeed(c.speed));
     let status = '';
-    if (c.holding) status = this.holdLabel;
+    if (notice !== null) status = notice;
+    else if (c.holding) status = this.holdLabel;
     else if (c.span !== null) status = `slow motion ${formatSpeed(Math.min(c.speed, c.span.speed))}`;
-    this.status.textContent = status;
-    this.element.dataset.slowMotion = String(status.startsWith('slow motion'));
+    setText(this.status, status);
+    const slow = String(status.startsWith('slow motion'));
+    if (this.element.dataset.slowMotion !== slow) this.element.dataset.slowMotion = slow;
   }
 
   dispose(): void {

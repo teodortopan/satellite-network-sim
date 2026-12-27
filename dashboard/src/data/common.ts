@@ -1,8 +1,9 @@
-// The files every story uses: satellites, sites, laser links and positions
+// What every story uses: satellites, sites, laser links and the store of positions
 // (dashboard/data-format.md).
 
 import type { Check } from './check';
 import type { DataSource } from './loader';
+import { PositionStore } from './positions';
 
 export interface Satellites {
   shells: string[];
@@ -31,8 +32,7 @@ export interface CommonData {
   source: DataSource;
   satellites: Satellites;
   sites: Site[];
-  /** Every sample, satellite after satellite, x y z in ECEF km: one array for the window. */
-  positions: Float32Array;
+  positions: PositionStore;
 }
 
 export function parseSatellites(value: unknown, c: Check, count: number): Satellites {
@@ -79,27 +79,11 @@ export function parseLinks(value: unknown, c: Check, satellites: number): Links 
   return { pattern: c.string(c.field(root, 'pattern', ''), 'pattern'), pairs };
 }
 
-/** All position files joined into one array, read as little-endian whatever the machine. */
-export async function loadPositions(source: DataSource): Promise<Float32Array> {
-  const { manifest } = source;
-  const floatsPerSample = manifest.satellites * 3;
-  const out = new Float32Array(manifest.settings.samples * floatsPerSample);
-  const buffers = await Promise.all(manifest.positions.map((p) => source.bytes(p.path)));
-  manifest.positions.forEach((p, k) => {
-    const view = new DataView(buffers[k] as ArrayBuffer);
-    const offset = p.first_sample * floatsPerSample;
-    const count = p.samples * floatsPerSample;
-    for (let i = 0; i < count; i++) out[offset + i] = view.getFloat32(4 * i, true);
-  });
-  return out;
-}
-
 export async function loadCommon(source: DataSource): Promise<CommonData> {
   const count = source.manifest.satellites;
-  const [satellites, sites, positions] = await Promise.all([
+  const [satellites, sites] = await Promise.all([
     source.json('satellites.json', (v, c) => parseSatellites(v, c, count)),
     source.json('sites.json', parseSites),
-    loadPositions(source),
   ]);
-  return { source, satellites, sites, positions };
+  return { source, satellites, sites, positions: new PositionStore(source) };
 }
