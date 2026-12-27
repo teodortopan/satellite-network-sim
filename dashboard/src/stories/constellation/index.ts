@@ -190,6 +190,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     siteToggles.append(
       toggle({ value: kind, text: `${text} (${formatCount(layer?.count ?? 0)})` }, true, dot(mark), (on) => {
         if (layer !== undefined) layer.layer.visible = on;
+        stage.invalidate();
         globeEl.dataset.sites = siteLayers.filter((l) => l.layer.visible).map((l) => l.kind).join(' ');
       }),
     );
@@ -215,6 +216,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
       // What is drawn, read back from the drawn objects for the browser test.
       globeEl.dataset.drawnPattern = drawnLinks.pattern;
       globeEl.dataset.linksDrawn = String(field.linkIndexCount / 2);
+      stage.invalidate();
       fresh = false;
     }
     clockView.update(notice);

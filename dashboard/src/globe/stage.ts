@@ -31,6 +31,12 @@ export class Stage {
 
   add(...objects: Object3D[]): void {
     this.scene.add(...objects);
+    this.invalidate();
+  }
+
+  /** Something drawn here changed: draw it at the next render(). */
+  invalidate(): void {
+    this.globe.invalidate();
   }
 
   /** A dots material whose size follows the zoom (marks and failures are not used here). */
@@ -58,6 +64,7 @@ export class Stage {
     return points;
   }
 
+  /** Draw the globe if anything changed (called every frame). */
   render(): void {
     this.globe.render();
   }

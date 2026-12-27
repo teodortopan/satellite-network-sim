@@ -169,7 +169,8 @@ not drawn for that step. The clock never runs outside the window, so nothing is 
 - **Globe.** A dark sphere with Natural Earth land outlines. All satellites are one points
   object, coloured by shell. Laser links are line segments between interpolated positions.
   A route is drawn as a thicker line through its sites and satellites. Ground sites are
-  markers. The mouse or a finger turns and zooms the globe.
+  markers. The mouse or a finger turns and zooms the globe. A frame is drawn only when
+  something on the globe changed, so a paused page nobody touches draws nothing.
 - **Layout.** A story menu, the story's text, the globe, the clock, and the charts. The page
   works at phone width; on a narrow screen the lanes of the failure story are stacked.
 - **Numbers.** Every number on the page is read from a story file or from a committed summary

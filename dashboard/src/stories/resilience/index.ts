@@ -272,6 +272,7 @@ async function mount({ data, root }: StoryContext): Promise<() => void> {
     if (fresh) data.positions.readyUntil(step.t_s, step.t_s);
     if (fresh && field.update(step.t_s)) {
       fresh = false;
+      stage.invalidate();
       step.routes.forEach((p, i) => {
         const after = afterRecovery(p.reference);
         (routes[i] as ThickPath).set(after.routed ? placer.points(routeNodes(p.from, after.route, p.to)) : []);
