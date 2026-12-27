@@ -79,7 +79,16 @@ export interface ContextRow {
   lost_s: number | null;
 }
 
+const LEGS = ['up_km', 'up_ms', 'lasers_km', 'lasers_ms', 'down_km', 'down_ms', 'cable_to_exit_km', 'cable_to_exit_ms', 'cable_from_exit_km', 'cable_from_exit_ms'] as const;
+/** The path in the last whole second before the failure and its parts, as the engine gives them. */
+export interface BeforeFailure {
+  at_s: number;
+  one_way_ms: number;
+  legs: Record<(typeof LEGS)[number], number>;
+}
+
 export interface Scenario {
+  before: BeforeFailure;
   scenario: string;
   start_utc: string;
   duration_s: number;
@@ -126,6 +135,14 @@ export function parseFailureStory(
     c.number(get(o, key, path), `${path}.${key}`);
   const numOrNull = (v: unknown, p: string): number | null => c.orNull(v, (x) => c.number(x, p));
   const intOrNull = (v: unknown, p: string): number | null => c.orNull(v, (x) => c.integer(x, p));
+
+  const beforeFailure = (v: unknown, p: string): BeforeFailure => {
+    const o = c.object(v, p);
+    const l = c.object(get(o, 'legs', p), `${p}.legs`);
+    const legs = {} as BeforeFailure['legs'];
+    for (const key of LEGS) legs[key] = num(l, key, `${p}.legs`);
+    return { at_s: num(o, 'at_s', p), one_way_ms: num(o, 'one_way_ms', p), legs };
+  };
 
   const element = (v: unknown, p: string): Element => {
     const a = c.array(v, p);
@@ -226,6 +243,7 @@ export function parseFailureStory(
     const contextObj = c.object(get(s, 'context', p), `${p}.context`);
     const sourcesObj = c.object(get(s, 'sources', p), `${p}.sources`);
     return {
+      before: beforeFailure(get(s, 'before', p), `${p}.before`),
       scenario: c.string(get(s, 'scenario', p), `${p}.scenario`),
       start_utc: c.string(get(s, 'start_utc', p), `${p}.start_utc`),
       duration_s,

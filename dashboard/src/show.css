@@ -1,0 +1,657 @@
+/* The landing page and the tours: words on the left, one large globe on the right (on a phone:
+   the globe above the words). Black, white, greys, and the accent for what the words are about. */
+
+.screen {
+  display: grid;
+  grid-template-columns: minmax(0, min(37vw, 500px)) minmax(0, 1fr);
+  gap: clamp(16px, 3vw, 48px);
+  align-items: center;
+  height: calc(100svh - 68px);
+  min-height: 560px;
+  padding: 0 var(--gutter) 16px;
+}
+
+.screen-globe {
+  container-type: size;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.globe-box {
+  position: relative;
+  width: min(100cqw, 100cqh);
+  aspect-ratio: 1;
+  cursor: grab;
+}
+
+.globe-box:active {
+  cursor: grabbing;
+}
+
+/* Zoomed in, the picture is a round window on the globe. */
+.globe-box.window .globe-canvas {
+  border-radius: 50%;
+}
+
+.globe-box.window::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid #555555;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.globe-names {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.globe-names span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 15px;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-shadow: 0 0 3px #000000, 0 0 3px #000000, 0 0 6px #000000, 0 0 6px #000000;
+}
+
+.globe-names span[hidden] {
+  display: none;
+}
+
+/* The words */
+
+.card {
+  position: relative;
+  display: grid;
+  gap: 18px;
+  align-content: center;
+  z-index: 1;
+}
+
+.sentence {
+  font-size: clamp(1.75rem, 3.1vw, 2.75rem);
+  line-height: 1.42;
+  /* Four lines, with their underlines. */
+  min-height: 5.8em;
+  align-content: end;
+}
+
+.sentence .place-box,
+.sentence .place-field {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.sentence .place-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.sentence .place-input {
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.15;
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 100%;
+  width: auto;
+  padding: 0 0.05em;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 3px solid var(--accent);
+  border-radius: 0;
+  text-overflow: ellipsis;
+}
+
+.sentence .place-input:focus {
+  outline: 0;
+  background: var(--chalk);
+  color: var(--night);
+}
+
+.sentence .place-suggestions {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.answer-time,
+.together {
+  white-space: nowrap;
+}
+
+.word {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 2px dotted #8a8a8a;
+  cursor: pointer;
+}
+
+.word:hover,
+.word[aria-expanded='true'] {
+  border-bottom-color: var(--chalk);
+}
+
+.definition {
+  position: fixed;
+  z-index: 30;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 12px 16px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--night);
+  background: var(--chalk);
+}
+
+.definition b {
+  display: block;
+}
+
+.definition[hidden] {
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+}
+
+.buttons[hidden],
+.notice[hidden],
+.now[hidden],
+.trip-bar[hidden],
+.buttons button[hidden] {
+  display: none;
+}
+
+.primary,
+.plain,
+.quiet {
+  min-height: 48px;
+  font: inherit;
+  color: var(--chalk);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.primary {
+  padding: 0 26px;
+  font-weight: 700;
+  color: var(--night);
+  background: var(--chalk);
+}
+
+.primary:hover {
+  background: #ffffff;
+}
+
+.plain {
+  padding: 0 20px;
+  border: 1px solid #6a6a6a;
+}
+
+.plain:hover {
+  border-color: var(--chalk);
+}
+
+.plain:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.quiet {
+  padding: 0 4px;
+  text-decoration: underline;
+  text-decoration-color: #777777;
+  text-underline-offset: 5px;
+}
+
+.quiet:hover {
+  text-decoration-color: var(--chalk);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  min-height: 48px;
+}
+
+.notice p {
+  flex: 0 1 auto;
+}
+
+.picker {
+  position: fixed;
+  z-index: 25;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 14px;
+  background: #1a1a1a;
+}
+
+.picker[hidden] {
+  display: none;
+}
+
+.picker b {
+  flex: 1 1 100%;
+}
+
+/* The trip in parts */
+
+.trip-bar {
+  display: grid;
+  gap: 8px;
+}
+
+.under-sentence {
+  display: grid;
+  /* The path's parts, also before there is a path. */
+  min-height: 66px;
+}
+
+.under-sentence > * {
+  grid-area: 1 / 1;
+}
+
+.trip-bar.unknown {
+  visibility: hidden;
+}
+
+.trip-bar-line {
+  display: flex;
+  gap: 3px;
+  height: 14px;
+}
+
+.trip-bar-line i {
+  min-width: 5px;
+  background: #8a8a8a;
+}
+
+.trip-bar-line i.active {
+  background: var(--accent);
+}
+
+.trip-bar-line i.cable {
+  background: repeating-linear-gradient(90deg, #8a8a8a 0 7px, var(--night) 7px 10px);
+}
+
+.trip-bar-line i.cable.active {
+  background: repeating-linear-gradient(90deg, var(--accent) 0 7px, var(--night) 7px 10px);
+}
+
+.trip-bar ol {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--dim);
+}
+
+.trip-bar li b {
+  display: block;
+  font-weight: 400;
+}
+
+.trip-bar li.active,
+.trip-bar li b {
+  color: var(--chalk);
+}
+
+.trip-bar li:last-child {
+  text-align: right;
+}
+
+/* A tour */
+
+.steps {
+  display: flex;
+  gap: 6px;
+}
+
+.steps button {
+  position: relative;
+  flex: 1;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.steps button::after {
+  content: '';
+  position: absolute;
+  inset: 12px 0;
+  background: #4a4a4a;
+}
+
+.steps button.done::after {
+  background: #bdbdbd;
+}
+
+.steps button[aria-current]::after {
+  background: var(--accent);
+}
+
+/* As tall as the tallest step, so the bar at the top and the buttons stay where they are. */
+.card.tour {
+  display: flex;
+  flex-direction: column;
+  min-height: 34rem;
+}
+
+.card.tour .buttons {
+  margin-top: auto;
+}
+
+.tour .buttons::after {
+  content: '';
+  order: 1;
+  flex: 1 0 100%;
+}
+
+.tour .tour-data {
+  order: 2;
+}
+
+.tour-words {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.tour-title {
+  font-size: clamp(1.625rem, 2.6vw, 2.375rem);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.tour-text {
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.bars {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 12px;
+  margin: 0;
+}
+
+.bars div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  font-size: 15px;
+}
+
+.bars dd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  /* Room for the longest value beside the longest bar. */
+  padding-right: 4.5em;
+}
+
+.bars i {
+  flex: none;
+  min-width: 2px;
+  height: 16px;
+  background: var(--accent);
+}
+
+.bars dd span {
+  white-space: nowrap;
+}
+
+.now {
+  display: grid;
+}
+
+.now-state {
+  font-size: 22px;
+  line-height: 1.4;
+}
+
+.now-clock {
+  font-size: 15px;
+  color: var(--dim);
+}
+
+/* Under the first screen */
+
+.below {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: clamp(36px, 6vw, 80px) var(--gutter);
+}
+
+.below[hidden] {
+  display: none;
+}
+
+.below h2 {
+  margin-bottom: 14px;
+  font-size: clamp(1.625rem, 3vw, 2.25rem);
+  line-height: 1.2;
+}
+
+.below p {
+  max-width: 62em;
+  margin-bottom: 14px;
+}
+
+.tour-list {
+  margin: 0 0 56px;
+  padding: 0;
+  list-style: none;
+}
+
+.tour-list a {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 6px 40px;
+  align-items: baseline;
+  padding: 22px 0;
+  text-decoration: none;
+  border-top: 1px solid var(--rule);
+}
+
+.tour-list b {
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.tour-list a:hover b {
+  color: var(--accent);
+}
+
+.tour-list span,
+.small-print {
+  color: var(--dim);
+}
+
+.small-print {
+  margin-top: 48px;
+  font-size: 14px;
+}
+
+/* The numbers behind a picture: over the words, so the globe stays in sight. */
+
+.drawer {
+  width: min(620px, 100%);
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  margin: 0 auto 0 0;
+  padding: 24px clamp(16px, 4vw, 32px);
+  color: var(--chalk);
+  background: #111111;
+  border: 0;
+  overscroll-behavior: contain;
+}
+
+.drawer::backdrop {
+  background: transparent;
+}
+
+.drawer-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.drawer h2 {
+  font-size: 24px;
+  line-height: 1.25;
+}
+
+.drawer h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+
+.drawer section {
+  margin-top: 28px;
+}
+
+.drawer p {
+  margin-bottom: 10px;
+  line-height: 1.55;
+}
+
+.drawer-table {
+  overflow-x: auto;
+}
+
+.drawer-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.drawer-table th,
+.drawer-table td {
+  padding: 8px 12px 8px 0;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+}
+
+.drawer-table th:first-child {
+  width: 40%;
+}
+
+.drawer-table thead th {
+  color: var(--dim);
+}
+
+.full-page {
+  display: inline-block;
+  padding: 12px 0;
+}
+
+@media (max-width: 760px) {
+  .screen {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 10px;
+    height: calc(100svh - 60px);
+    min-height: 620px;
+    padding-bottom: 12px;
+  }
+
+  .screen-globe {
+    order: -1;
+  }
+
+  .card {
+    gap: 10px;
+  }
+
+  .sentence {
+    min-height: 4.7em;
+    font-size: 1.5rem;
+    line-height: 1.5;
+  }
+
+  .under-sentence {
+    min-height: 56px;
+  }
+
+  .trip-bar {
+    gap: 5px;
+  }
+
+  .trip-bar ol {
+    font-size: 13px;
+  }
+
+  .card.tour {
+    min-height: 24.5rem;
+  }
+
+  .tour-words {
+    gap: 8px;
+  }
+
+  .tour-title {
+    font-size: 21px;
+  }
+
+  .tour-text {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  .bars {
+    row-gap: 4px;
+  }
+
+  .bars div {
+    font-size: 14px;
+  }
+
+  .now-state {
+    font-size: 18px;
+  }
+
+  .tour-list a {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .globe-names span {
+    font-size: 13px;
+  }
+}

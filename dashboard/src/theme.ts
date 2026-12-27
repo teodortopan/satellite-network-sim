@@ -1,8 +1,12 @@
 // The page's look, one source for the WebGL drawing, the charts and the CSS (applyTheme sets
-// the CSS custom properties from THEME). The page is black, white and greys only: every value
-// here has equal red, green and blue. What colour used to tell apart is told apart by line
-// style (solid, dashed, dotted), line width, dot shape and brightness, always with a name
-// beside it (a row label, a legend, a menu).
+// the CSS custom properties from THEME). The page is black, white and greys, and one accent
+// colour for what the words are about right now: the active path or its active part, on the
+// landing page and the tours only. Everything else is told apart by line style (solid, dashed,
+// dotted), line width, dot shape and brightness, always with a name beside it (a row label, a
+// legend, a menu).
+
+/** The page's only colour with a hue. */
+export const ACCENT = '#ff5cd6';
 
 export const THEME = {
   night: '#000000',
@@ -12,6 +16,7 @@ export const THEME = {
   dim: '#a3a3a3',
   earth: '#111111',
   land: '#5c5c5c',
+  landFill: '#333333',
   links: '#7a7a7a',
   delivered: '#ffffff',
   blackHole: '#d9d9d9',
@@ -178,4 +183,5 @@ export function applyTheme(root: HTMLElement): void {
   for (const [name, value] of Object.entries(THEME)) {
     root.style.setProperty(`--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, value);
   }
+  root.style.setProperty('--accent', ACCENT);
 }

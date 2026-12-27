@@ -76,12 +76,12 @@ export function dropdown(label: string, choices: readonly Choice[], onPick: (ind
   return wrap;
 }
 
-/** Calls `frame` with the real seconds since the last frame (at most 0.25 s) until stopped. */
+/** Calls `frame` with the real seconds since the last frame (0 to 0.25 s) until stopped. */
 export function frameLoop(frame: (real_s: number) => void): () => void {
   let id = 0;
   let last = performance.now();
   const loop = (now: number): void => {
-    const real_s = Math.min((now - last) / 1000, 0.25);
+    const real_s = Math.min(Math.max(now - last, 0) / 1000, 0.25);
     last = now;
     frame(real_s);
     id = requestAnimationFrame(loop);

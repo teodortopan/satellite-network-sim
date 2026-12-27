@@ -137,6 +137,9 @@ second time. Not measured: other browsers, a phone.
 
 ## 4. A page a newcomer understands
 
+Phase 7 replaced the landing page and put a guided tour in front of each data page:
+[phase-7-redesign.md](phase-7-redesign.md). What follows still holds for the four data pages.
+
 - The landing page is the new story "Try it": two boxes for the places, one button, the
   globe. It opens on a saved run that is already playing, so the page is alive before any
   wait.
@@ -157,6 +160,9 @@ second time. Not measured: other browsers, a phone.
 The story ids of Phase 5 (`#failure`, `#route`, `#constellation`, `#resilience`) are kept.
 
 ## 5. Black and white
+
+Since Phase 7 this holds for the four data pages. The landing page and the tours have one accent
+colour besides, for what the words are about ([phase-7-redesign.md](phase-7-redesign.md), 1).
 
 - Every colour on the page has equal red, green and blue. The background is `#000000`.
 - What colour told apart is told apart by grey level, line width, dash pattern and dot

@@ -11,15 +11,27 @@ export interface Satellites {
   name: string[];
   shell: number[];
   plane: number[];
+  /** The place in the plane, in order along the orbit. */
+  indexInPlane: number[];
 }
 
 export type SiteKind = 'city' | 'gateway' | 'pop';
 
 export interface Site {
+  /** An exit point's name is its short code (lhr); `city` is where it is. */
   name: string;
   kind: SiteKind;
+  city?: string;
   lat_deg: number;
   lon_deg: number;
+}
+
+/** The town a site is in, for the words of the page: "Assumed gateway at PoP mad (Madrid, ES)"
+ * is in Madrid, "Bandon, OR" in Bandon. */
+export function townOf(site: Site | undefined): string {
+  if (site === undefined) return '';
+  const inside = /\((.*?),/.exec(site.name)?.[1];
+  return site.city ?? inside ?? site.name.split(',')[0] ?? site.name;
 }
 
 export interface Links {
@@ -48,6 +60,7 @@ export function parseSatellites(value: unknown, c: Check, count: number): Satell
     name: column('name', (v, p) => c.string(v, p)),
     shell: column('shell', (v, p) => c.index(v, shells.length, p, 'shells')),
     plane: column('plane', (v, p) => c.integer(v, p)),
+    indexInPlane: column('index_in_plane', (v, p) => c.integer(v, p)),
   };
 }
 
@@ -58,9 +71,11 @@ export function parseSites(value: unknown, c: Check): Site[] {
     const lat = c.number(c.field(s, 'lat_deg', p), `${p}.lat_deg`);
     const lon = c.number(c.field(s, 'lon_deg', p), `${p}.lon_deg`);
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) c.fail(p, 'has a latitude or longitude out of range');
+    const kind = c.oneOf(c.field(s, 'kind', p), ['city', 'gateway', 'pop'] as const, `${p}.kind`);
     return {
       name: c.string(c.field(s, 'name', p), `${p}.name`),
-      kind: c.oneOf(c.field(s, 'kind', p), ['city', 'gateway', 'pop'] as const, `${p}.kind`),
+      kind,
+      ...(kind === 'pop' ? { city: c.string(c.field(s, 'city', p), `${p}.city`) } : {}),
       lat_deg: lat,
       lon_deg: lon,
     };

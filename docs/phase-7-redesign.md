@@ -56,7 +56,8 @@ compared with the engine's files by the browser tests.
 ### Definitions
 
 A word a newcomer may not know has a dotted line under it. A click, a tap or the Enter key
-shows its meaning in one or two sentences. All of them are in `dashboard/src/ui/words.ts`:
+shows its meaning in one or two sentences. All of them are in
+`dashboard/src/ui/definitions.ts`:
 
 | Word | Meaning on the page |
 |---|---|
@@ -90,6 +91,9 @@ phase, because the page now talks about the parts of a trip:
   up, laser links, down, cable to the exit point, cable from there; the height of the first
   and last satellite; and the straight line between the two places, with the time of light and
   of a cable along it. The parts add up to the path's travel time, and the program checks it.
+- The page adds two of these parts where it shows them as one (the cable to the exit point and
+  the cable from there), and forms the share of a trip spent in the cable. It works out nothing
+  else about a trip.
 - For two places the visitor chooses, the browser runs the program twice: from dish to dish
   through space (the best case), and as a customer's message really goes (the realistic model:
   down to a ground station, by cable to the exit point, by cable to the destination). The exit
@@ -101,12 +105,17 @@ phase, because the page now talks about the parts of a trip:
 What is assumed is said in the drawer: no public list has the real cable routes, so a cable's
 time is that of light over the shortest line on the ground times 1.98 (1.47 for the glass,
 1.35 for the bends); no public list has ground stations outside the United States, so they are
-placed at the exit points, and Iceland, which has none, has no ground station.
+placed at the exit points, and Iceland, which has none, has no ground station. It says too that a
+customer's dish follows the highest satellite in its sky, so a customer's path can take a long way
+round for some seconds: from Reykjavik it comes down in London, Madrid, Stockholm, Dakar or
+Fortaleza within the same ten minutes.
 
 ## 3. The words of the tours
 
 Numbers in braces are filled in from the run. The words are fixed; a step whose number would
-make them untrue for some pair of places has a second wording, given here.
+make them untrue for some pair of places has a second wording, given here in italics. The words
+are checked for the terms of the simulator, for undefined words and for length (70 words a step
+at most) by `dashboard/src/tours/words.test.ts`.
 
 ### 3.1 Why does a message take this path? (`#why`)
 
@@ -118,27 +127,43 @@ The pair is the one on the landing page (`A` to `B`), at the second the landing 
 2. **Why so many satellites?** The Earth is round, and one satellite sees only a small part of
    it. This one can't see {B}, so it passes the message on by laser, {n} times. In this
    simulation each satellite has lasers to three others at most, so the path can't be straight.
-   *With one satellite:* **Why only one satellite?** It is high enough to see both places at
+   *With two satellites:* **Why two satellites?** *With one satellite:* **Why only one satellite?** It is high enough to see both places at
    once, so it can hand the message straight down.
 3. **Why does it come down there?** {B} can see this satellite well above the horizon, so no
    more hops are needed. The message drops {km} km to a dish there. The whole trip took {ms} ms.
 4. **Is {ms} ms fast?** Nothing beats light in a straight line, and this path comes close. A
    cable is slower for two reasons: light is a third slower inside glass, and cables bend
-   around coasts and mountains. *Bars:* light, straight; this path; cable only. *When the path
+   around coasts and mountains. *Bars:* light, straight; this path; cable only. *When the path is
+   more than 1.35 times as long as light's:* Nothing beats light in a straight line, and this
+   path has to bend. A cable is slower still, for two reasons: (the same two). *When the path
    is slower than the cable (places close together):* For places this close it is not: the way
    up and down is longer than the way across. Far apart, space wins, because light is a third
-   slower inside glass and cables bend around coasts and mountains.
+   slower inside glass and cables bend around coasts and mountains. *The same, for places more
+   than 2,500 km apart:* Not this time. This path has to bend so much that a cable would be
+   quicker, although light is a third slower inside glass and cables bend around coasts and
+   mountains.
 5. **Does every message go this way?** No. That path needs a dish at both ends, and a website
    has none: it is on the ordinary internet. So a home customer's message comes back down to a
    ground station, and joins the cables there. *When it goes up and down through one satellite:*
-   "comes straight back down, to a ground station".
+   "comes straight back down, to a ground station". *While the browser still works that trip out,
+   or where a customer cannot be connected, this is the last step about the pair:* A home
+   customer's message comes back down to a ground station instead. (Your browser is still working
+   this part out, or the reason.)
 6. **Why a cable from there?** A customer joins the internet at one fixed exit point. For {A},
    that is {exit}. From there on it is ordinary cable: {km} km, and {percent}% of the time.
-   That is why it takes {ms} ms, not {ms}.
+   That is why it takes {ms} ms, not {ms}. *When it is the quicker one:* Between these two places
+   that is even quicker: {ms} ms, not {ms}. *When the exit point is where the message is going:*
+   **Where does it join the internet?** A customer joins the internet at one fixed exit point.
+   For {A}, that is {exit}, which is where this message is going, so it hardly needs a cable. It
+   takes {ms} ms in all.
 7. **So when do the lasers matter?** When no ground station is near. Iceland has none in this
    simulation, so a message from Reykjavik crosses {n} laser links, {km} km, to reach the
    station in London. If one of those satellites breaks, there is trouble. *Next tour:* the
    broken satellite.
+
+*When there is no path at any second of the run, the tour is one step:* **Why is there no
+path?** No satellites joined {A} and {B} at any moment of these minutes. Go back and choose two
+other places.
 
 ### 3.2 What happens when a satellite breaks? (`#broken-satellite`)
 
@@ -185,49 +210,50 @@ New York to London, dish to dish, the four rules of Phase 3 over the same {hours
    the longest. The path was cut only {n} times. The price is a detour: usually {ms} ms instead
    of {ms}.
 6. **Which rule is best?** The one that looks ahead loses far fewer messages; the others are
-   faster while they work. That is why the first page looks ahead in another way: it takes
-   the fastest path, but only over links that will last until the next round. *Bars: time
-   without a connection, per rule.*
+   faster while they work. The first page does a bit of both: the fastest path, but
+   only over links that last until the next round. *Bars: time without a connection, per rule.*
 
 ### 3.4 How do 8,395 satellites form one network? (`#one-network`)
 
-1. **Why do they fly so low?** At about {km} km up, a message gets there in two thousandths of a
-   second. Older internet satellites sit 36,000 km up, and a message needs a quarter of a
-   second to go there and back. The price of flying low: each satellite sees only a small part of
-   the Earth. So it takes thousands.
+1. **Why do they fly so low?** These satellites are {km} to {km} km up, so a message gets there
+   in under two thousandths of a second. Older internet satellites sit 36,000 km up: a quarter
+   of a second there and back. But a low satellite sees only a small part of the Earth. So it
+   takes {n}.
 2. **Why do they fly in rings?** Satellites in the same orbit follow each other like beads on a
-   ring. This ring has {n}. When one drops below the horizon, the next one comes up. The Earth
-   turns underneath, so many rings are needed, side by side.
+   ring. This ring has {n}. When one drops out of sight, the next one comes up. The Earth turns
+   underneath, so many rings are needed, side by side.
 3. **Why are the rings tilted?** A ring tilted 53° passes between 53° north and 53° south,
-   where most people live. There are {n} groups with different tilts. The one shown now, at
-   97°, also passes over the poles.
+   where most people live. There are {n} groups with different tilts. The coloured ring
+   belongs to the one at 97°, which also passes over the poles.
 4. **How are they joined?** By lasers. In this simulation each satellite aims at the one ahead,
    the one behind, and one beside it in the next ring.
 5. **Would more lasers help?** They would give more ways round and shorter paths, but every
    laser is heavy and has to be aimed. The real layout is not public, so the simulator can use
-   three. *Bars: laser links with 3, 4 and 6 lasers each.*
+   three. Laser links in the whole network: *bars, laser links with 3, 4 and 6 lasers each.*
 6. **So is it one network?** Not by lasers alone. A laser here only joins satellites of the same
    group, because the groups drift apart. That leaves {n} networks in space, the largest with
-   {n} satellites. The ground joins them: these are the ground stations, and cables run between
-   them.
+   {n} satellites. The ground joins them: the squares are ground stations, and cables run
+   between them.
 
 ### 3.5 What if many satellites fail? (`#many-failures`)
 
-{n} city pairs, one instant, the control centre has already planned again.
+New York to London, dish to dish, at one instant: the control centre has already planned again.
 
-1. **Can it lose 1 in 100?** Easily. The crosses mark {n} satellites that stopped, picked at
-   random. New York to London still takes {ms} ms.
-2. **And 1 in 10?** That is {n} satellites. In {runs} runs like this one, every pair of cities
-   that could talk before still could.
+1. **Can it lose 1 satellite in 100?** Easily. The crosses are {n} satellites that stopped,
+   picked at random. The control centre has already chosen new paths, and New York to London
+   still takes {ms} ms.
+2. **And 1 in 10?** That is {n} satellites. In all {runs} runs like this one, every pair of cities
+   could still talk.
 3. **Why does it hardly matter?** Because there are so many ways round. When one satellite is
-   gone, another is close by, and the detour is short.
+   gone, another is close by, and the detour is short. The grey lines are the laser links that
+   still work.
 4. **What about 3 in 10?** Now {n} are gone, and holes open. {percent}% of the connections still
-   work, and they are about {ms} ms slower.
+   work, and the usual one is about {ms} ms slower.
 5. **What if someone picks the targets?** The same number, but the busiest satellites first, the
-   ones most paths go through. Now only {percent}% of the connections are left, and they are
-   {ms} ms slower.
-6. **So what does it depend on?** Less on how many fail than on which. *Bars: connections left
-   after losing 3 in 10: lasers at random, satellites at random, the busiest satellites.*
+   ones most paths go through. Now only {percent}% of the connections are left, and the
+   usual one is {ms} ms slower.
+6. **So what does it depend on?** Less on how many fail than on which. Connections left after losing
+   3 in 10: *bars, lasers at random, satellites at random, the busiest satellites.*
 
 ## 4. Tests
 
@@ -237,9 +263,11 @@ New York to London, dish to dish, the four rules of Phase 3 over the same {hours
   whole tour can be walked with the keyboard.
 - **Words.** A unit test fails on a dotted word without a definition, on a definition no page
   uses, and on a term of the simulator (planner, flooding, gateway, PoP, shell, black hole) in a
-  tour's words.
-- **Numbers.** The trip bar's parts add up to the sentence's travel time; the tours' numbers are
-  compared with the engine's files, as the pages of Phases 5 and 6 are.
+  tour's words, and holds the words to the numbers they are given.
+- **Numbers.** `e2e/tours.spec.ts` compares the tours' numbers with the engine's files and
+  `e2e/home.spec.ts` the landing page's, as the pages of Phases 5 and 6 are; the trip bar's parts
+  add up to the travel time in the words. What the fixed words say of the saved runs (two
+  satellites and a station in London, each group one piece) is checked too.
 - **Colour.** Any pixel with a hue other than the accent's fails, on every page; the full data
   pages stay grey.
 - **Standing still.** Paused, the globe is not drawn on any page (as in unit 1).

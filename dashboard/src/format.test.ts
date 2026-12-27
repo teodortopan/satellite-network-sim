@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatMs, formatSeconds, formatShare, formatSpan, formatSpeed } from './format';
+import { formatCount, formatMany, formatMs, formatSeconds, formatShare, formatSpan, formatSpeed, formatTimes } from './format';
 
 describe('formatting', () => {
+  it('counts one and two in words that fit them', () => {
+    expect([1, 2, 176].map(formatTimes)).toEqual(['once', 'twice', '176 times']);
+    expect([0, 1, 1200].map((n) => formatMany(n, 'change'))).toEqual(['0 changes', '1 change', '1,200 changes']);
+  });
+
   it('rounds durations for display only', () => {
     expect(formatSeconds(0.09999999999999432)).toBe('100 ms');
     expect(formatSeconds(0.006964435114952039)).toBe('6.96 ms');

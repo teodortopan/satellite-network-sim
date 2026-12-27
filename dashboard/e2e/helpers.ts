@@ -215,6 +215,46 @@ export async function expectNoHue(page: Page, tolerance = 3, fullPage = true): P
   expect(found.count, `pixels with a hue; the strongest at ${found.at}`).toBe(0);
 }
 
+/** The accent colour (src/theme.ts): the only hue of the landing page and the tours. */
+const ACCENT = { r: 255, g: 92, b: 214 };
+
+/** Every pixel of the window with a hue is the accent colour, or the accent mixed with a grey
+ * (a line's soft edge). Returns how many there are. */
+export async function expectOnlyAccent(page: Page): Promise<number> {
+  const png = (await page.screenshot()).toString('base64');
+  const found = await page.evaluate(
+    async ({ data, accent }) => {
+      const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+      ctx.drawImage(bitmap, 0, 0);
+      const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      let some = 0;
+      let other = 0;
+      let at = '';
+      for (let i = 0; i < pixels.length; i += 4) {
+        const p = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0] as const;
+        const spread = Math.max(...p) - Math.min(...p);
+        // The browser rounds each channel, so faint colours have no certain hue.
+        if (spread <= 12) continue;
+        // A share f of the accent on a grey g: each channel is g (1 - f) + accent f, so the
+        // channels' differences are f times the accent's.
+        const f = (p[0] - p[1]) / (accent.r - accent.g);
+        if (f > 0 && Math.abs(p[2] - p[1] - f * (accent.b - accent.g)) <= 10) some++;
+        else {
+          other++;
+          if (at === '') at = `(${(i / 4) % bitmap.width}, ${Math.floor(i / 4 / bitmap.width)}) rgb(${p.join(', ')})`;
+        }
+      }
+      return { some, other, at };
+    },
+    { data: png, accent: ACCENT },
+  );
+  expect(found.other, `pixels with another hue, the first at ${found.at}`).toBe(0);
+  return found.some;
+}
+
 /** A number as shown ("100 ms", "8 s", "186,816", "94.4%") in the unit of the engine's value,
  * and the rounding the display allows (half a unit of its last digit). */
 export function shown(text: string, unit: 's' | 'ms' | 'count' | 'share'): { value: number; tolerance: number } {

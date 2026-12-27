@@ -30,6 +30,16 @@ export function formatCount(n: number | null): string {
   return n.toLocaleString('en-US');
 }
 
+/** A count of things, in words that fit one of them too: "1 change", "12 changes". */
+export function formatMany(n: number, thing: string): string {
+  return `${formatCount(n)} ${thing}${n === 1 ? '' : 's'}`;
+}
+
+/** How often something happened: "once", "twice", "3 times". */
+export function formatTimes(n: number): string {
+  return n === 1 ? 'once' : n === 2 ? 'twice' : `${formatCount(n)} times`;
+}
+
 /** An instant of the run, in seconds from its start, to the millisecond. */
 export function formatInstant(s: number | null): string {
   if (s === null) return NONE;

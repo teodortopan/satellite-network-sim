@@ -2,11 +2,11 @@
 // scene, and the per-frame settings every dots object and thick line needs (dot size with the
 // zoom, line width in pixels).
 
-import { BufferAttribute, Color, LineSegments, Mesh, Points, Scene, Vector3, type BufferGeometry, type Material, type Object3D, type ShaderMaterial } from 'three';
+import { BufferAttribute, Color, LineSegments, Mesh, MeshBasicMaterial, Points, Scene, Vector3, type BufferGeometry, type Material, type Object3D, type ShaderMaterial } from 'three';
 import { THEME, type DotShape } from '../theme';
 import { raySphere, sceneToLatLon } from './coords';
 import { GlobeView } from './globe-view';
-import { dotGeometry, dotMaterial, dots, earth, shapeArray, ThickPath } from './layers';
+import { dotGeometry, dotMaterial, dots, earth, shapeArray, solidEarth, ThickPath, type DotStyle } from './layers';
 
 export class Stage {
   readonly globe: GlobeView;
@@ -14,9 +14,14 @@ export class Stage {
   private readonly materials: ShaderMaterial[] = [];
   private readonly paths: ThickPath[] = [];
 
-  constructor(readonly element: HTMLElement) {
+  constructor(
+    readonly element: HTMLElement,
+    /** Fill the land in, instead of only drawing its outline. */
+    solid = false,
+  ) {
     this.globe = new GlobeView(element, THEME.night);
-    this.scene.add(earth({ earth: THEME.earth, land: THEME.land }));
+    const palette = { earth: THEME.earth, land: THEME.land };
+    this.scene.add(solid ? solidEarth({ ...palette, fill: THEME.landFill }) : earth(palette));
     this.globe.setViews([
       {
         element,
@@ -40,8 +45,8 @@ export class Stage {
   }
 
   /** A dots material whose size follows the zoom (marks and failures are not used here). */
-  dotMaterial(): ShaderMaterial {
-    const m = dotMaterial({ markColor: THEME.news, markGrow: 1, downColor: THEME.failed });
+  dotMaterial(style: DotStyle = { markColor: THEME.news, markGrow: 1, downColor: THEME.failed }): ShaderMaterial {
+    const m = dotMaterial(style);
     this.materials.push(m);
     return m;
   }
@@ -93,7 +98,10 @@ export class Stage {
       if (o instanceof Mesh || o instanceof Points || o instanceof LineSegments) {
         const { geometry, material } = o as { geometry: BufferGeometry; material: Material | Material[] };
         geometry.dispose();
-        for (const m of Array.isArray(material) ? material : [material]) m.dispose();
+        for (const m of Array.isArray(material) ? material : [material]) {
+          if (m instanceof MeshBasicMaterial) m.map?.dispose();
+          m.dispose();
+        }
       }
     });
     this.globe.dispose();

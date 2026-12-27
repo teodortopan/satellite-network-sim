@@ -1,22 +1,29 @@
-// The page: load the manifest and the shared files, list the stories, mount the chosen one.
-// A file that fails its checks is reported in plain words and nothing is drawn from it.
+// The page: load the manifest and the shared files, then show what the address names: the
+// landing page, a tour, or one of the full pages with a tour's data. A file that fails its
+// checks is reported in plain words and nothing is drawn from it.
 
+import '@fontsource/b612/latin-400.css';
+import '@fontsource/b612/latin-700.css';
 import './styles.css';
+import './show.css';
 import { DataError } from './data/check';
 import { loadCommon, type CommonData } from './data/common';
 import { openData } from './data/loader';
+import { Show } from './show';
 import { STORIES } from './stories';
-import type { Story } from './stories/story';
 import { applyTheme } from './theme';
-import { formatCount, formatSpan } from './format';
+import { FULL_PAGES, TOURS } from './tours';
+import { installDefinitions } from './ui/definitions';
 
 const DATA_URL = 'data/';
+const NAME = 'Satellite network simulator';
 
 applyTheme(document.documentElement);
-const menu = document.querySelector('#story-menu') as HTMLElement;
+installDefinitions(document.body);
 const main = document.querySelector('#story') as HTMLElement;
 const status = document.querySelector('#status') as HTMLElement;
-const about = document.querySelector('#about-data') as HTMLElement;
+const mark = document.querySelector('#mark') as HTMLElement;
+const way = document.querySelector('#way') as HTMLElement;
 
 function report(error: unknown): void {
   status.hidden = false;
@@ -36,90 +43,89 @@ function report(error: unknown): void {
   console.error(error);
 }
 
-function storyFromHash(): Story {
-  // The story's id, before any query part a story keeps its own state in (#explore?from=...).
-  const id = location.hash.replace(/^#/, '').split('?')[0] ?? '';
-  return STORIES.find((s) => s.id === id) ?? (STORIES[0] as Story);
+/** The page's id in the address, before any part a page keeps its own state in (#explore?from=...). */
+function pageId(): string {
+  return location.hash.replace(/^#/, '').split('?')[0] ?? '';
+}
+
+function link(href: string, text: string): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.href = href;
+  a.textContent = text;
+  return a;
 }
 
 async function start(): Promise<void> {
-  status.textContent = 'Loading the saved runs…';
+  status.textContent = 'Loading the satellites…';
   let data: CommonData;
   try {
-    const source = await openData(DATA_URL, (url) => fetch(url));
-    data = await loadCommon(source);
+    data = await loadCommon(await openData(DATA_URL, (url) => fetch(url)));
   } catch (error) {
     report(error);
     return;
   }
-  status.hidden = true;
-  const s = data.source.manifest.settings;
-  about.textContent =
-    `The satellites are real: ${formatCount(data.satellites.norad.length)} Starlink satellites at the positions ` +
-    `published for them on ${data.source.manifest.snapshot}, followed for ${formatSpan(s.window_s)} from ` +
-    `${s.window_start_utc.replace('T', ' ')} UTC (world time), one position every ${s.sample_step_s} s.`;
 
-  buildMenu(menu, STORIES);
-
+  let show: Show | null = null;
   let unmount: (() => void) | null = null;
+  let toTours = false;
   let mounting = Promise.resolve();
-  const show = (): void => {
-    const story = storyFromHash();
+
+  /** The masthead: the name (a way home, except at home) and one way on. */
+  const head = (id: string): void => {
+    const home = id === '';
+    mark.replaceChildren(home ? NAME : link('#explore', NAME));
+    const tours = link('#explore', home ? 'Tours' : 'All tours');
+    tours.addEventListener('click', (e) => {
+      if (home) {
+        e.preventDefault();
+        document.querySelector('#tours')?.scrollIntoView({ behavior: 'smooth' });
+      } else toTours = true;
+    });
+    const tour = TOURS.find((t) => t.id === FULL_PAGES[id]);
+    way.replaceChildren(...(tour === undefined ? [] : [link(`#${tour.id}`, 'Take the tour')]), tours);
+  };
+
+  const open = (): void => {
+    const id = pageId();
+    const story = STORIES.find((s) => s.id === id);
+    const tour = TOURS.find((t) => t.id === id);
     mounting = mounting.then(async () => {
-      unmount?.();
-      unmount = null;
-      menu.querySelectorAll<HTMLAnchorElement>('a[data-story]').forEach((a) => {
-        if (a.dataset.story === story.id) a.setAttribute('aria-current', 'page');
-        else a.removeAttribute('aria-current');
-      });
-      document.title = `${story.title} | Satellite network simulator`;
+      if (pageId() !== id) return;
       try {
-        unmount = await story.mount({ data, root: main });
+        if (story !== undefined) {
+          show?.dispose();
+          show = null;
+          unmount?.();
+          unmount = null;
+          head(id);
+          scrollTo(0, 0);
+          unmount = await story.mount({ data, root: main });
+        } else {
+          unmount?.();
+          unmount = null;
+          show ??= await Show.open(main, data);
+          if (tour !== undefined) await show.tour(tour, () => pageId() === id);
+          else show.home();
+          head(tour === undefined ? '' : id);
+          if (toTours && tour === undefined) document.querySelector('#tours')?.scrollIntoView();
+          else scrollTo(0, 0);
+          toTours = false;
+        }
+        status.hidden = true;
+        delete document.body.dataset.error;
+        document.body.dataset.page = story?.id ?? tour?.id ?? 'home';
+        document.title = `${story?.title ?? tour?.title ?? 'A message through space'} | ${NAME}`;
       } catch (error) {
+        show?.dispose();
+        [show, unmount] = [null, null];
         main.replaceChildren();
+        head(id);
         report(error);
       }
     });
   };
-  window.addEventListener('hashchange', show);
-  show();
-}
-
-/**
- * The menu: stories of the 'try' group first, as the main entries, then the saved runs under
- * their label. Each entry is the title with the story's one-line summary under it (shown on
- * wide screens; always its tooltip).
- */
-function buildMenu(nav: HTMLElement, stories: readonly Story[]): void {
-  const entry = (story: Story): HTMLAnchorElement => {
-    const link = document.createElement('a');
-    link.href = `#${story.id}`;
-    link.dataset.story = story.id;
-    link.title = story.summary;
-    const title = document.createElement('span');
-    title.className = 'menu-title';
-    title.textContent = story.title;
-    const summary = document.createElement('span');
-    summary.className = 'menu-summary';
-    summary.textContent = story.summary;
-    link.append(title, summary);
-    return link;
-  };
-  const tryIt = stories.filter((s) => s.group === 'try');
-  const saved = stories.filter((s) => s.group !== 'try');
-  if (tryIt.length > 0) {
-    const group = document.createElement('div');
-    group.className = 'menu-group menu-primary';
-    group.append(...tryIt.map(entry));
-    nav.append(group);
-  }
-  const group = document.createElement('div');
-  group.className = 'menu-group menu-saved';
-  const label = document.createElement('span');
-  label.className = 'menu-label';
-  label.textContent = 'Saved runs';
-  group.append(label, ...saved.map(entry));
-  nav.append(group);
+  window.addEventListener('hashchange', open);
+  open();
 }
 
 void start();

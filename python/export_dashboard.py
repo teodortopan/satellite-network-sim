@@ -67,7 +67,6 @@ the shells, planes and laser plans of the plan time of Phases 3 and 4 (2026-11-1
                  satellites most loaded by the 4,950 baseline routes of Hypatia's 100 cities
                  at that instant, from a one-step run made as run_phase4.baseline_recovery
                  makes it).
-                 Small: random satellites at 1%, seed 0.
   Engine         the routing program in WebAssembly (apps/routing_wasm, built into --engine)
                  and its inputs, copied unchanged into engine/: the snapshot's gp.json,
                  supgp.json and finals2000A.all, the ground data's gateways.json,
@@ -214,15 +213,13 @@ PAUSE_BEFORE_FAILURE_REAL_S = 2.0
 # Phase 4's instant of the one-step runs: T0, as Phase 4's random draws; in the small export
 # T1, since T0 lies before its window.
 RESILIENCE_INSTANTS = {"full": 0, "small": 1}
-RESILIENCE_STEPS = {
-    "full": (
-        ("random-satellites", 0.01, 0),
-        ("random-satellites", 0.1, 0),
-        ("random-satellites", 0.3, 0),
-        ("attack", 0.3, None),
-    ),
-    "small": (("random-satellites", 0.01, 0),),
-}
+# Both exports have all four: the tour "What if many satellites fail?" shows each.
+RESILIENCE_STEPS = (
+    ("random-satellites", 0.01, 0),
+    ("random-satellites", 0.1, 0),
+    ("random-satellites", 0.3, 0),
+    ("attack", 0.3, None),
+)
 RESILIENCE_LANES = ("baseline", "reference")
 
 
@@ -1323,8 +1320,7 @@ def export(args, mode: str) -> dict:
     write_direction_cities(customer_cities, CUSTOMER_DIRECTIONS)
     baselines = res / "baselines"
     baselines.mkdir(exist_ok=True)
-    resilience = RESILIENCE_STEPS[mode]
-    attack = any(s[0] == "attack" for s in resilience)
+    attack = any(s[0] == "attack" for s in RESILIENCE_STEPS)
 
     def baseline_failure():
         _, status = r4.baseline_hand(
@@ -1474,7 +1470,7 @@ def export(args, mode: str) -> dict:
         )
         load = mf.route_load(mf.baseline_routes(rows, step_at).values())
     steps: dict[str, tuple] = {}
-    for step in resilience:
+    for step in RESILIENCE_STEPS:
         scenario, share, seed = step
         if scenario == "random-satellites":
             chosen = mf.random_satellites(planes, share, seed)
