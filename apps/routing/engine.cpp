@@ -600,8 +600,7 @@ void Engine::plan_all(std::int64_t k, const Lookahead& view, const StepGround& s
             blocked.push_back(held[i]);
           }
         }
-        const routing::Route path =
-            network::shortest_paths_avoiding(*graph, source, blocked).path_to(target);
+        const routing::Route path = network::shortest_path(*graph, source, target, blocked);
         std::optional<double> delay_s;
         if (!path.empty()) {
           delay_s = network::path_delay_s(*graph, path);

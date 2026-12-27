@@ -36,7 +36,7 @@ struct Candidate {
 // The shortest path from source to target: `given` when the caller has it, else searched.
 std::optional<Candidate> shortest(const network::Graph& graph, std::size_t source,
                                   std::size_t target, const Route* given) {
-  Route route = given != nullptr ? *given : network::shortest_paths(graph, source).path_to(target);
+  Route route = given != nullptr ? *given : network::shortest_path(graph, source, target);
   if (route.empty()) {
     return std::nullopt;
   }
@@ -81,8 +81,7 @@ std::optional<Candidate> best_joined(const network::Graph& graph, std::size_t so
         // the source (head.front()) and the target (tail.back()) unless they are those ends.
         std::vector<std::size_t> blocked(head.begin(), head.end() - 1);
         blocked.insert(blocked.end(), tail.begin() + 1, tail.end());
-        const Route middle =
-            network::shortest_paths_avoiding(graph, head.back(), blocked).path_to(tail.front());
+        const Route middle = network::shortest_path(graph, head.back(), tail.front(), blocked);
         if (middle.empty()) {
           continue;
         }

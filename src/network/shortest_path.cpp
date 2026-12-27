@@ -3,13 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <limits>
-#include <queue>
 #include <span>
-#include <tuple>
 #include <vector>
 
+#include "dijkstra.hpp"
 #include "satsim/network/graph.hpp"
 
 namespace satsim::network {
@@ -29,74 +26,41 @@ std::vector<std::size_t> ShortestPaths::path_to(std::size_t node) const {
 
 namespace {
 
-// Dijkstra with the documented tie rule. `blocked` is empty (no node blocked) or has one entry
-// per node, nonzero for a node that is never entered. Shared by both public functions.
-ShortestPaths dijkstra(const Graph& graph, std::size_t source,
-                       const std::vector<std::uint8_t>& blocked) {
-  const std::size_t n = graph.node_count();
-  const bool any_blocked = !blocked.empty();
-  ShortestPaths result{
-      .source = source,
-      .delay_s = std::vector<double>(n, std::numeric_limits<double>::infinity()),
-      .hops = std::vector<std::size_t>(n, 0),
-      .predecessor = std::vector<std::size_t>(n, kNoNode),
-  };
-  std::vector<bool> settled(n, false);
-  result.delay_s[source] = 0.0;
-
-  // (delay, hops, node), smallest first: the order in which labels become final.
-  using Entry = std::tuple<double, std::size_t, std::size_t>;
-  std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
-  queue.emplace(0.0, 0, source);
-  while (!queue.empty()) {
-    const auto [delay_s, hops, u] = queue.top();
-    queue.pop();
-    if (settled[u]) {
-      continue;  // A stale entry: u was settled with a better label.
-    }
-    settled[u] = true;
-    for (const Edge& edge : graph.edges_from(u)) {
-      const std::size_t v = edge.to;
-      if (settled[v] || (any_blocked && blocked[v] != 0)) {
-        continue;
-      }
-      const double candidate_s = delay_s + edge.delay_s;
-      const std::size_t candidate_hops = hops + 1;
-      // The source is settled first and never relabelled, so v != source here.
-      // (delay, hops, predecessor) compared lexicographically, written out: this is the inner
-      // loop, and unoptimised sanitizer builds pay for every helper call.
-      const double current_s = result.delay_s[v];
-      const std::size_t current_hops = result.hops[v];
-      const bool better = candidate_s < current_s ||
-                          (candidate_s == current_s &&
-                           (candidate_hops < current_hops ||
-                            (candidate_hops == current_hops && u < result.predecessor[v])));
-      if (better) {
-        result.delay_s[v] = candidate_s;
-        result.hops[v] = candidate_hops;
-        result.predecessor[v] = u;
-        queue.emplace(candidate_s, candidate_hops, v);
-      }
+// One entry per node, nonzero for the nodes of `blocked`; empty if `blocked` is.
+std::vector<std::uint8_t> mask_of(std::size_t node_count, std::span<const std::size_t> blocked) {
+  std::vector<std::uint8_t> mask;
+  if (!blocked.empty()) {
+    mask.assign(node_count, 0);
+  }
+  for (const std::size_t node : blocked) {
+    if (node < node_count) {
+      mask[node] = 1;
     }
   }
-  return result;
+  return mask;
+}
+
+ShortestPaths search(const Graph& graph, std::size_t source, std::span<const std::size_t> blocked,
+                     std::size_t stop_at) {
+  return detail::dijkstra(
+      graph.node_count(), [&](std::size_t node) { return graph.edges_from(node); }, source,
+      mask_of(graph.node_count(), blocked), stop_at);
 }
 
 }  // namespace
 
 ShortestPaths shortest_paths(const Graph& graph, std::size_t source) {
-  return dijkstra(graph, source, {});
+  return search(graph, source, {}, kNoNode);
 }
 
 ShortestPaths shortest_paths_avoiding(const Graph& graph, std::size_t source,
                                       std::span<const std::size_t> blocked) {
-  std::vector<std::uint8_t> mask(graph.node_count(), 0);
-  for (const std::size_t node : blocked) {
-    if (node < mask.size()) {
-      mask[node] = 1;
-    }
-  }
-  return dijkstra(graph, source, mask);
+  return search(graph, source, blocked, kNoNode);
+}
+
+std::vector<std::size_t> shortest_path(const Graph& graph, std::size_t source, std::size_t target,
+                                       std::span<const std::size_t> blocked) {
+  return search(graph, source, blocked, target).path_to(target);
 }
 
 }  // namespace satsim::network

@@ -33,6 +33,10 @@ enum class EdgeError : std::uint8_t {
 
 class Graph {
  public:
+  /// The most nodes a graph can have, 2^32: the searches keep a node index in 32 bits.
+  static constexpr std::uint64_t kMaxNodeCount = std::uint64_t{1} << 32U;
+
+  /// Throws std::length_error for more than kMaxNodeCount nodes.
   explicit Graph(std::size_t node_count = 0);
 
   [[nodiscard]] std::size_t node_count() const noexcept { return adjacency_.size(); }

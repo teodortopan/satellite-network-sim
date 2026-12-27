@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -20,9 +22,15 @@ std::string_view name_of(EdgeError error) noexcept {
   return "unknown";
 }
 
-Graph::Graph(std::size_t node_count) : adjacency_(node_count) {}
-
 namespace {
+
+std::size_t checked_node_count(std::size_t node_count) {
+  // Compared as 64-bit numbers: where a size has 32 bits, every count is allowed.
+  if (std::uint64_t{node_count} > Graph::kMaxNodeCount) {
+    throw std::length_error("a graph has at most 2^32 nodes");
+  }
+  return node_count;
+}
 
 std::optional<EdgeError> check_edge(std::size_t node_count, std::size_t a, std::size_t b,
                                     double delay_s) noexcept {
@@ -39,6 +47,8 @@ std::optional<EdgeError> check_edge(std::size_t node_count, std::size_t a, std::
 }
 
 }  // namespace
+
+Graph::Graph(std::size_t node_count) : adjacency_(checked_node_count(node_count)) {}
 
 std::optional<EdgeError> Graph::add_edge(std::size_t from, std::size_t to, double delay_s) {
   if (const auto error = check_edge(node_count(), from, to, delay_s)) {
