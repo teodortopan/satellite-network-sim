@@ -4,10 +4,13 @@
 
 #include <Eigen/Core>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <numbers>
 #include <optional>
+#include <random>
 
 #include "erfa_reference.hpp"
 #include "satsim/time/earth_orientation.hpp"
@@ -20,6 +23,7 @@ namespace {
 using satsim::frames::pef_to_itrf;
 using satsim::frames::teme_to_ecef;
 using satsim::frames::teme_to_pef;
+using satsim::frames::TemeToEcefRotation;
 using satsim::time::EarthOrientation;
 using satsim::time::gmst_rad;
 using satsim::time::ut1_from_utc;
@@ -226,6 +230,70 @@ TEST(TemeEcefTest, EquinoxDirectionLandsAtMinusGmst) {
     const double longitude = std::atan2(e.y(), e.x());
     EXPECT_NEAR(std::remainder(longitude + gmst_rad(t), 2.0 * kPi), 0.0, 1e-14);
     EXPECT_EQ(e.z(), 0.0);
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// TemeToEcefRotation: one rotation for a whole time step.
+// ---------------------------------------------------------------------------------------
+
+// The formula written out again, one position at a time, with every angle worked out anew: what
+// teme_to_ecef did before the step's rotation was shared.
+Eigen::Vector3d teme_to_ecef_written_out(const Eigen::Vector3d& r, const UtcTime& utc,
+                                         const EarthOrientation& eop) {
+  const double gmst = gmst_rad(ut1_from_utc(utc, eop.ut1_minus_utc_s));
+  const double x = std::cos(gmst) * r.x() + std::sin(gmst) * r.y();
+  const double y = -std::sin(gmst) * r.x() + std::cos(gmst) * r.y();
+  const double y1 = std::cos(eop.polar_y_rad) * y - std::sin(eop.polar_y_rad) * r.z();
+  const double z1 = std::sin(eop.polar_y_rad) * y + std::cos(eop.polar_y_rad) * r.z();
+  return {std::cos(eop.polar_x_rad) * x + std::sin(eop.polar_x_rad) * z1, y1,
+          -std::sin(eop.polar_x_rad) * x + std::cos(eop.polar_x_rad) * z1};
+}
+
+bool same_bits(const Eigen::Vector3d& a, const Eigen::Vector3d& b) {
+  const auto bits = [](const Eigen::Vector3d& v) {
+    return std::bit_cast<std::array<std::uint64_t, 3>>(std::array{v.x(), v.y(), v.z()});
+  };
+  return bits(a) == bits(b);
+}
+
+// One rotation applied to many positions gives, to the last bit, what each position gives on its
+// own: over 60 instants (2026, 1 s to weeks apart), each with its own Earth orientation, and 40
+// positions each. Mismatches are counted and asserted once per instant (separate assertions are
+// slow under GCC's ASan).
+TEST(TemeToEcefRotationTest, SharedRotationEqualsOnePositionAtATimeToTheLastBit) {
+  std::mt19937_64 random(20261227);
+  std::uniform_real_distribution<double> coordinate(-7500.0, 7500.0);
+  std::uniform_real_distribution<double> ut1_minus_utc(-0.9, 0.9);
+  std::uniform_real_distribution<double> pole(-3e-6, 3e-6);
+  std::uniform_int_distribution<int> month(1, 12);
+  std::uniform_int_distribution<int> day(1, 28);
+  std::uniform_real_distribution<double> second(0.0, 59.0);
+  Eigen::Vector3d previous = Eigen::Vector3d::Zero();
+  for (int i = 0; i < 60; ++i) {
+    const UtcTime utc = i < 20 ? at(2026, 11, 18, 21, 15, static_cast<double>(i))
+                               : at(2026, month(random), day(random), i % 24, i, second(random));
+    const EarthOrientation eop{.ut1_minus_utc_s = ut1_minus_utc(random),
+                               .polar_x_rad = pole(random),
+                               .polar_y_rad = pole(random)};
+    const TemeToEcefRotation rotation(utc, eop);
+    int different = 0;
+    for (int j = 0; j < 40; ++j) {
+      const Eigen::Vector3d r{coordinate(random), coordinate(random), coordinate(random)};
+      const Eigen::Vector3d shared = rotation.to_ecef(r);
+      different += same_bits(shared, teme_to_ecef_written_out(r, utc, eop)) ? 0 : 1;
+      different += same_bits(shared, teme_to_ecef(r, utc, eop)) ? 0 : 1;
+      different +=
+          same_bits(shared, pef_to_itrf(teme_to_pef(r, ut1_from_utc(utc, eop.ut1_minus_utc_s)),
+                                        eop.polar_x_rad, eop.polar_y_rad))
+              ? 0
+              : 1;
+    }
+    ASSERT_EQ(different, 0) << "instant " << i;
+    // The instants are told apart: the same vector lands elsewhere.
+    const Eigen::Vector3d here = rotation.to_ecef({7000.0, 0.0, 0.0});
+    ASSERT_FALSE(same_bits(here, previous)) << "instant " << i;
+    previous = here;
   }
 }
 

@@ -53,7 +53,8 @@ struct StepPositions {
 };
 
 /// Propagates every satellite that has a propagator to `utc` (SGP4, TEME) and rotates it to
-/// ITRF with frames::teme_to_ecef and `earth_orientation` (the sample for `utc`).
+/// ITRF with `earth_orientation` (the sample for `utc`): the same doubles as
+/// frames::teme_to_ecef, with the step's rotation built once (frames::TemeToEcefRotation).
 [[nodiscard]] StepPositions positions_at(
     std::span<const std::optional<orbit::Propagator>> propagators, const time::UtcTime& utc,
     const time::EarthOrientation& earth_orientation);

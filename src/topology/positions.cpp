@@ -60,6 +60,8 @@ StepPositions positions_at(std::span<const std::optional<orbit::Propagator>> pro
       .position_ecef_km = std::vector<std::optional<Eigen::Vector3d>>(propagators.size()),
       .propagation_error = std::vector<std::optional<orbit::PropagationError>>(propagators.size()),
       .failed_count = 0};
+  // The Earth's rotation is the same for the whole step.
+  const frames::TemeToEcefRotation rotation(utc, earth_orientation);
   for (std::size_t i = 0; i < propagators.size(); ++i) {
     const std::optional<orbit::Propagator>& propagator = propagators[i];
     if (!propagator.has_value()) {
@@ -67,7 +69,7 @@ StepPositions positions_at(std::span<const std::optional<orbit::Propagator>> pro
     }
     const orbit::StateOrError state = propagator->propagate(utc);
     if (const auto* teme = std::get_if<orbit::TemeState>(&state)) {
-      step.position_ecef_km[i] = frames::teme_to_ecef(teme->position_km, utc, earth_orientation);
+      step.position_ecef_km[i] = rotation.to_ecef(teme->position_km);
     } else {
       step.propagation_error[i] = std::get<orbit::PropagationError>(state);
       ++step.failed_count;
