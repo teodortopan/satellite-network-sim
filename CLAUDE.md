@@ -62,7 +62,7 @@ glossary of every orbital term used here.
   The page's measurements (`dashboard/scripts/measure-page.ts`: download, load times at several
   network speeds, the first route after a press, drawing while paused) are run by hand on a
   built page.
-  Phase 4's runs (`python/run_phase4.py`, about 3,300 short runs, about two hours on 4 cores; `--reuse`
+  Phase 4's runs (`python/run_phase4.py`, about 3,300 short runs, about an hour and a half on 4 cores; `--reuse`
   picks up where a stopped run left off; failure files from `python/make_failures.py`), its
   two comparisons (`python/compare_failures.py`) and `python/plot_phase4.py` are run by hand
   as well, with commands in `docs/phase-4-results.md`.

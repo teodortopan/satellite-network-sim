@@ -15,7 +15,7 @@ session (x86-64, 4 cores at 2.1 GHz, Chromium without a graphics card), on the s
 | Drawing while paused and untouched | every frame | none | **none**, on all ten pages |
 | Two-hour route run, 4 cores | 210 s | 100 s or less | **83 s** (one core: 154 s) |
 | "A whole region fails" run, one core | 19.7 s | 13 s or less | **12.6 s** |
-| Phase 4's full set of runs, 4 cores | about 2.7 h | half or less | **running** |
+| Phase 4's full set of runs, 4 cores | about 2.7 h | half or less | **1.25 h** (1 h 26 min from start to finish) |
 | CI on a push, caches warm | 9.6 min | 6 min or less | **not measured** |
 
 "Before" is `main` at `7d15c40`. The region run's was measured again next to the new one (the
@@ -73,8 +73,20 @@ differ from the published SGP4 cases.
 planners, failures of each kind) give files byte-identical to `7d15c40`'s, with one thread and
 with four.
 
-**Phase 4 again, whole.** All 3,326 runs are being made again with the new program and compared
-with the committed `docs/phase-4-data/`; this section gets the outcome when they end.
+**Phase 4 again, whole.** All 3,326 runs were made again, and every one passed its cross-check.
+The 2.7 h of before is the time of every run added up (10.9 h) and shared among 4 cores. The same
+sum is now 5.0 h, so 1.25 h, or 46%. From start to finish, with the baselines and the summaries,
+it took 1 h 26 min; that was not timed before.
+
+Compared with the committed `docs/phase-4-data/`, every value is the same but the run times and
+95 rows of `measures.csv` (of 6,198). All 95 are a customer's path under `flooding` after a whole
+region fails. In 92 of them the time without a route differs by less than a billionth of a
+second, and in three by 0.01 s. Phase 7 did not cause it: `7d15c40` gives the new values in all
+95. The committed rows come from the program as it was before `9997291`, a fix to when a dish
+starts its detection clock: built from the commit before that fix, it gives the committed values
+in all 95. The fix was made just before the results were committed, and these rows were not made
+again after it. No number quoted in the Phase 4 report changes, and its 15 plots drawn from either
+set are the same picture. The committed files were left as they are.
 
 ## Checks
 
