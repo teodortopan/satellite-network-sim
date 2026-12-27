@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -107,6 +108,68 @@ TEST(SnapshotGeometryTest, SameAsStepSourceWithSunExclusionAndRangeCap) {
   o.limits.sun_exclusion_rad = 60.0 * std::numbers::pi / 180.0;
   o.limits.range_cap_km = 3000.0;
   expect_same_as_step_source(o);
+}
+
+// One link asked for on its own (only its two satellites are worked out) has the state it has
+// when the whole step is there: every planned link, and pairs that are not links, at steps from
+// 0 to weeks later, in steps of 6 hours. The Sun exclusion and a range cap are on, so that every
+// geometric reason comes up. Satellite 5 has heavy drag and has decayed at the later steps: a
+// failed propagation. The last step lies beyond the Earth-orientation values.
+TEST(SnapshotGeometryTest, OneLinkAloneEqualsTheWholeStep) {
+  constexpr std::int64_t kStepS = 21600;
+  satsim::app::InputOptions options = satsim::app::input_options_of(
+      fixture::fixture_options("unused", kStepS, kStepS, satsim::topology::LaserPattern::kThree,
+                               satsim::app::EndpointModel::kRealistic));
+  options.limits.sun_exclusion_rad = 60.0 * std::numbers::pi / 180.0;
+  options.limits.range_cap_km = 3000.0;
+  ScratchDir dir;
+  auto sets = satsim::constellation::testing::walker_element_sets(fixture::fixture_shell());
+  sets[5].bstar_per_earth_radius = 0.05;
+  fixture::write_snapshot(dir.path(), sets);
+  options.snapshot_dir = dir.path();
+  satsim::app::InputsOrError prepared = satsim::app::prepare_inputs(options);
+  if (const auto* error = std::get_if<std::string>(&prepared)) {
+    FAIL() << *error;
+  }
+  const satsim::app::Inputs& inputs = std::get<satsim::app::Inputs>(prepared);
+  ASSERT_TRUE(inputs.propagators.at(5).has_value());
+
+  // The Earth-orientation file ends on 2026-12-31, 43 days after the start.
+  constexpr std::int64_t kBeyond = 240;  // Day 60.
+  std::map<std::optional<satsim::topology::LinkDownReason>, std::size_t> seen;
+  for (const std::int64_t k : {std::int64_t{0}, std::int64_t{1}, std::int64_t{7}, std::int64_t{80},
+                               std::int64_t{160}, kBeyond}) {
+    satsim::failures_app::SnapshotGeometry whole(inputs, options);
+    satsim::failures_app::SnapshotGeometry alone(inputs, options);
+    static_cast<void>(whole.at(k));
+    std::size_t different = 0;
+    const auto compare = [&](std::size_t a, std::size_t b) {
+      const satsim::topology::LinkState expected = whole.link_state(k, a, b);
+      ++seen[expected.down_reason];
+      different += alone.link_state(k, a, b) == expected ? 0U : 1U;
+    };
+    for (const auto& l : inputs.plan.links) {
+      compare(l.satellite_a, l.satellite_b);
+    }
+    compare(5, 6);
+    compare(3, 90);
+    compare(3, inputs.propagators.size());  // No such satellite: an end without a position.
+    EXPECT_EQ(different, 0U) << "step " << k;
+    EXPECT_EQ(alone.error(), whole.error()) << "step " << k;
+    EXPECT_EQ(alone.error().has_value(), k == kBeyond) << "step " << k;
+    // Asked for one link first, the whole step is still the whole step.
+    EXPECT_EQ(alone.at(k).city_visible, whole.at(k).city_visible) << "step " << k;
+  }
+  satsim::failures_app::SnapshotGeometry geometry(inputs, options);
+  EXPECT_TRUE(geometry.at(0).position_ecef_km[5].has_value());
+  EXPECT_FALSE(geometry.at(160).position_ecef_km[5].has_value());
+  EXPECT_TRUE(geometry.at(160).position_ecef_km[6].has_value());
+  using satsim::topology::LinkDownReason;
+  EXPECT_GT(seen[std::nullopt], 0U);
+  EXPECT_GT(seen[LinkDownReason::kEndNotPropagated], 0U);
+  EXPECT_GT(seen[LinkDownReason::kNoLineOfSight], 0U);
+  EXPECT_GT(seen[LinkDownReason::kOverRangeCap], 0U);
+  EXPECT_GT(seen[LinkDownReason::kSunExclusion], 0U);
 }
 
 }  // namespace
