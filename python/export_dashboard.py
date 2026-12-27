@@ -1136,6 +1136,9 @@ def export(args, mode: str) -> dict:
             raise ExportError(f"attack baseline: exit status {status['exit']}")
 
     print("first runs", flush=True)
+    # The longest run is one program: it gets every core. Threads change how long a run takes
+    # and nothing it writes.
+    threads = ["--threads", str(args.jobs)]
     calls = [
         (
             run_program,
@@ -1156,14 +1159,14 @@ def export(args, mode: str) -> dict:
         (
             run_program,
             "routing",
-            routing_command(route_run(), exe, route_cities, window_s, res, "routing"),
+            [*routing_command(route_run(), exe, route_cities, window_s, res, "routing"), *threads],
             res / "routing.summary.txt",
             True,
         ),
         (
             run_program,
             "routing (landing page)",
-            routing_command(try_run(), exe, try_cities, try_s, res, "try"),
+            [*routing_command(try_run(), exe, try_cities, try_s, res, "try"), *threads],
             res / "try.summary.txt",
             True,
         ),
@@ -1396,7 +1399,9 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="exported data")
     parser.add_argument("--results", type=Path, default=DEFAULT_RESULTS, help="engine CSVs")
-    parser.add_argument("--jobs", type=int, default=4, help="programs at the same time")
+    parser.add_argument(
+        "--jobs", type=int, default=4, help="programs at the same time, and threads per routing run"
+    )
     args = parser.parse_args(argv)
     if args.jobs < 1:
         print("error: --jobs must be at least 1", file=sys.stderr)
