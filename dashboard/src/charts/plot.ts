@@ -24,19 +24,24 @@ export class ResponsivePlot {
     readonly element: HTMLElement,
     private readonly height: number,
     options: (width: number, height: number) => uPlot.Options,
-    data: uPlot.AlignedData,
+    private data: uPlot.AlignedData,
     onBuilt?: (plot: uPlot) => void,
   ) {
     this.resize = new ResizeObserver(() => {
       const width = Math.max(element.clientWidth, 200);
       if (this.plot === null) {
-        this.plot = new uPlot(options(width, this.height), data, element);
+        this.plot = new uPlot(options(width, this.height), this.data, element);
         onBuilt?.(this.plot);
       } else if (width !== this.plot.width) {
         this.plot.setSize({ width, height: this.height });
       }
     });
     this.resize.observe(element);
+  }
+
+  setData(data: uPlot.AlignedData): void {
+    this.data = data;
+    this.plot?.setData(data);
   }
 
   dispose(): void {

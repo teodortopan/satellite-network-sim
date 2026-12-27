@@ -419,12 +419,72 @@ test('the page keeps animating while the engine works', async ({ page }) => {
         requestAnimationFrame(step);
       }),
   );
-  expect(await section.getAttribute('data-run-state'), 'the engine was still working').toBe('running');
+  expect(await section.getAttribute('data-run-state'), 'the engine was still working').toMatch(/^(running|partial)$/);
   // Not frozen: with the engine on the page's own thread no frame is drawn until the run ends.
   // The limit is low because software WebGL on a small machine draws about 3 frames a second
   // (measured on GitHub's runner; about 30 on a 4-core cloud machine).
   expect(sample.frames, 'frames in one second during the run').toBeGreaterThanOrEqual(2);
-  expect(sample.t1).toBeGreaterThan(sample.t0);
+  // The clock moves; it starts again at 0 when the first part of the new run comes.
+  expect(sample.t1).not.toBe(sample.t0);
   await waitForRun(page);
+  await expect(page.locator('.trip-go')).toHaveText('Show the route');
+});
+
+test('the first part of a run plays while the rest is worked out, with the numbers of the whole', async ({ page }) => {
+  await open(page, 'explore');
+  await page.locator('.trip-example').first().click();
+  const section = page.locator('.explore');
+  await expect(section).toHaveAttribute('data-run-state', 'partial', { timeout: RUN_TIMEOUT });
+  await expect(section).toHaveAttribute('data-from', 'Lagos');
+  await expect(page.locator('.table-pending')).toBeVisible();
+  await expect(page.locator('.run-note')).toContainText('still working this out');
+  // The clock goes no further than what is known, by hand either.
+  await page.locator('.clock-range').evaluate((el, end) => {
+    (el as HTMLInputElement).value = String(end);
+    el.dispatchEvent(new Event('input'));
+  }, DURATION);
+  const early = await page.evaluate(
+    () =>
+      new Promise<{ t: number; state: string; rules: { rule: string; step: string; route: string; delay: string }[] }>((resolve) =>
+        // Two frames later the readouts show the clock's time.
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const rules = [...document.querySelectorAll<HTMLElement>('.readouts li')].map((li) => ({
+              rule: li.dataset.strategy ?? '',
+              step: li.dataset.step ?? '',
+              route: li.dataset.route ?? '',
+              delay: li.dataset.delayMs ?? '',
+            }));
+            const at = (s: string): HTMLElement => document.querySelector(s) as HTMLElement;
+            resolve({ t: Number(at('.clock').dataset.t), state: at('.explore').dataset.runState ?? '', rules });
+          }),
+        ),
+      ),
+  );
+  expect(early.state, 'the engine was still working').toBe('partial');
+  expect(early.t).toBeGreaterThan(0);
+  expect(early.t).toBeLessThan(DURATION);
+
+  await waitForRun(page);
+  await expect(page.locator('.summary-table')).toBeVisible();
+  const run = await lastRun(page);
+  const rows = parseCsv(run.routesCsv);
+  for (const { rule, step, route, delay } of early.rules) {
+    const utc = utcPlus(run.request.start_utc, Number(step));
+    const row = rows.find((r) => r.from === run.names.from && r.strategy === rule && r.utc === utc);
+    expect({ rule, route, delay: Number(delay) }).toEqual({ rule, route: row?.route ?? '', delay: Number(row?.one_way_ms) });
+  }
+});
+
+test('Cancel stops a run that already shows its first part, and the route before it comes back', async ({ page }) => {
+  await open(page, 'explore');
+  const section = page.locator('.explore');
+  const before = (await section.getAttribute('data-from')) ?? '';
+  await page.locator('.trip-example').first().click();
+  await expect(section).toHaveAttribute('data-run-state', 'partial', { timeout: RUN_TIMEOUT });
+  await page.locator('.trip-go').click();
+  await expect(section).toHaveAttribute('data-run-state', 'cancelled');
+  await expect(section).toHaveAttribute('data-from', before);
+  await expect(page.locator('.summary-table')).toBeVisible();
   await expect(page.locator('.trip-go')).toHaveText('Show the route');
 });

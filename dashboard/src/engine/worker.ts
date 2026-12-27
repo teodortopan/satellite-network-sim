@@ -1,6 +1,6 @@
 // The engine's Web Worker: runs the routing program in WebAssembly (run.ts) away from the
 // page's thread, so the globe keeps turning while it works. It gets the program and its inputs
-// once (an 'init' message), keeps them, and answers each 'run' with progress and the result.
+// once (an 'init' message), keeps them, and answers each 'run' with progress, the rows so far and the result.
 // The program's ES module arrives as text and is imported from a blob: URL; it never needs to
 // find its .wasm file, because the compiled module is handed to it (instantiateWasm).
 
@@ -48,6 +48,7 @@ async function run(message: RunMessage): Promise<void> {
       duration_s: message.duration_s,
       strategies: message.strategies,
       onProgress: (done, total) => post({ type: 'progress', id: message.id, done, total }),
+      onRows: (routesCsv, steps) => post({ type: 'rows', id: message.id, routesCsv, steps }),
     });
     post({ type: 'result', id: message.id, result });
   } catch (error) {

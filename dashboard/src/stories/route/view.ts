@@ -104,6 +104,8 @@ export interface ShowOptions {
   strategies?: readonly string[];
   /** Start the clock playing (default: paused). */
   play?: boolean;
+  /** The run is still being worked out: known up to this many seconds (extend() brings more). */
+  knownUntil_s?: number;
   /** The laser links to draw from now on (another pattern); default: keep the ones drawn. */
   links?: Links;
 }
@@ -146,8 +148,8 @@ export class RouteView {
   private shownSet = new Set<string>();
   private current: Shown | null = null;
   private drawn_t = Number.NaN;
-  /** What each line shows now (a route's interval or a drop), to lay its dashes when it changes. */
-  private readonly onLine = new Map<string, object>();
+  /** What each line shows now (a route or a drop, by its start), to lay its dashes when it changes. */
+  private readonly onLine = new Map<string, string>();
   private readonly stop: () => void;
 
   constructor(
@@ -280,24 +282,17 @@ export class RouteView {
     this.shownSet = new Set(strategies);
     this.buildToggles(strategies);
     this.buildReadouts(strategies);
-    // Every text a readout will show in this run, so that its height never changes (ui/steady.ts).
     this.steady.clear();
-    for (const s of strategies) {
-      const lane = run.direction.strategies[s] as StrategyRun;
-      const texts = new Set<string>();
-      for (let step = 0; step < lane.delay_ms.length; step++) {
-        texts.add(stateText(stateAt(lane, step), (e) => this.elementName({ run }, e)));
-      }
-      this.steady.hold((this.readouts.get(s) as HTMLElement).querySelector('.readout-state') as HTMLElement, texts);
-    }
+    this.holdReadouts(run, strategies);
 
     const clock = new Clock({ duration_s: run.settings.duration_s, speed: START_SPEED });
+    clock.knownUntil = options.knownUntil_s ?? Number.POSITIVE_INFINITY;
     const clockView = new ClockView(clock, { marks: [], spans: [], holdLabel: '' });
     (this.element.querySelector('.clock-dock') as HTMLElement).append(clockView.element);
-    const charts = new DelayCharts(strategies, run.direction, STRATEGY_TITLES, (t) => clock.seek(t));
+    const charts = new DelayCharts(strategies, run.direction, run.settings.duration_s, STRATEGY_TITLES, (t) => clock.seek(t));
     charts.setShown(this.shownSet);
     (this.element.querySelector('.chart-host') as HTMLElement).replaceChildren(charts.element);
-    (this.element.querySelector('.table-host') as HTMLElement).replaceChildren(summaryTable(strategies, STRATEGY_TITLES, run.direction));
+    this.showTable(run, strategies);
     this.current = { run, strategies, from, to, charts, clock, clockView };
 
     if (this.endDots !== null) {
@@ -316,6 +311,22 @@ export class RouteView {
     this.onLine.clear();
     this.drawn_t = Number.NaN;
     if (options.play === true) clock.play();
+  }
+
+  /**
+   * The shown run, known further: up to `knownUntil_s`, or whole (undefined). The clock, the
+   * switches and the camera stay as they are.
+   */
+  extend(direction: Direction, knownUntil_s?: number): void {
+    const c = this.current;
+    if (c === null) return;
+    if (direction.from !== c.run.direction.from || direction.to !== c.run.direction.to) throw new RangeError('another run');
+    c.run = { ...c.run, direction };
+    c.clock.knownUntil = knownUntil_s ?? Number.POSITIVE_INFINITY;
+    this.holdReadouts(c.run, c.strategies);
+    c.charts.update(direction);
+    this.showTable(c.run, c.strategies);
+    this.drawn_t = Number.NaN;
   }
 
   /** Turn the globe to look at two places (from above the middle of them). */
@@ -425,6 +436,31 @@ export class RouteView {
     );
   }
 
+  /** Every text a readout will show in this run, so that its height never changes (ui/steady.ts). */
+  private holdReadouts(run: RouteRun, strategies: readonly string[]): void {
+    for (const s of strategies) {
+      const lane = run.direction.strategies[s] as StrategyRun;
+      const texts = new Set<string>();
+      for (let step = 0; step < lane.delay_ms.length; step++) {
+        texts.add(stateText(stateAt(lane, step), (e) => this.elementName({ run }, e)));
+      }
+      this.steady.hold((this.readouts.get(s) as HTMLElement).querySelector('.readout-state') as HTMLElement, texts);
+    }
+  }
+
+  /** The engine's summary, or that it comes when the whole run is worked out. */
+  private showTable(run: RouteRun, strategies: readonly string[]): void {
+    const host = this.element.querySelector('.table-host') as HTMLElement;
+    if (strategies.every((s) => run.direction.strategies[s]?.summary !== null)) {
+      host.replaceChildren(summaryTable(strategies, STRATEGY_TITLES, run.direction));
+      return;
+    }
+    const note = document.createElement('p');
+    note.className = 'panel-note table-pending';
+    note.textContent = 'These numbers come when the whole run is worked out.';
+    host.replaceChildren(note);
+  }
+
   private buildReadouts(strategies: readonly string[]): void {
     this.readouts = new Map();
     this.readoutList.replaceChildren(
@@ -444,7 +480,8 @@ export class RouteView {
   private frame(real_s: number): void {
     const c = this.current;
     if (c !== null) {
-      const notice = gateByPositions(c.clock, this.data.positions, c.run.run_start_s);
+      const loading = gateByPositions(c.clock, this.data.positions, c.run.run_start_s);
+      const notice = loading ?? (c.clock.playing && c.clock.t >= c.clock.knownUntil ? 'working out the next minutes…' : null);
       c.clock.tick(real_s);
       if (c.clock.t !== this.drawn_t && this.draw(c, c.clock.t)) this.drawn_t = c.clock.t;
       c.clockView.update(notice);
@@ -478,19 +515,13 @@ export class RouteView {
       if (state.kind === 'route') {
         path.setStyle(style);
         path.set(this.placer.points(routeNodes(c.from, state.interval.route, c.to)));
-        if (this.onLine.get(s) !== state.interval) {
-          this.onLine.set(s, state.interval);
-          path.layDashes();
-        }
+        this.layDashes(s, path, `route ${state.interval.first_s}`);
         continue;
       }
       // No connection: the route held until it, dotted and dimmer, and what the engine says broke.
       path.setStyle({ color: droppedColor(style.color), dash: DOTTED });
       path.set(state.broken === null ? [] : this.placer.points(routeNodes(c.from, state.broken.route, c.to)));
-      if (this.onLine.get(s) !== state.drop) {
-        this.onLine.set(s, state.drop);
-        path.layDashes();
-      }
+      this.layDashes(s, path, `drop ${state.drop.start_s}`);
       for (const p of this.elementPoints(c, state.drop.element)) {
         if (causes < CAUSE_CAPACITY) this.causePosition.set(p, 3 * causes++);
       }
@@ -500,6 +531,12 @@ export class RouteView {
     c.charts.setTime(t);
     this.stage.invalidate();
     return true;
+  }
+
+  private layDashes(s: string, path: ThickPath, what: string): void {
+    if (this.onLine.get(s) === what) return;
+    this.onLine.set(s, what);
+    path.layDashes();
   }
 
   /** The placer's number of a `city` drop element: one of the two ends. */

@@ -37,11 +37,11 @@ export function summaryTable(strategies: readonly string[], names: Record<string
     th.textContent = label;
     tr.append(th);
     for (const s of strategies) {
-      const summary = direction.strategies[s]?.summary;
+      const summary = direction.strategies[s]?.summary ?? null;
       const td = document.createElement('td');
       td.dataset.strategy = s;
       td.dataset.measure = key;
-      td.textContent = summary === undefined ? 'none' : show(summary);
+      td.textContent = summary === null ? 'none' : show(summary);
       tr.append(td);
     }
     body.append(tr);

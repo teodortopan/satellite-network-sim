@@ -62,6 +62,9 @@ proof, and it is part of the check.
   window if that is shorter. It lies inside the window so that the globe draws the
   satellites from the exported positions.
 - Both directions of the pair.
+- Since Phase 7 the page shows the run's first seconds as soon as the engine has written
+  them and lets the clock play up to the last one known. The table of numbers waits for the
+  end. If the run fails or is cancelled, the route shown before it comes back.
 - The two places are written into a one-pair cities file with country and region `ZZ`, as
   Hypatia's cities are. The realistic model is not offered: it needs a home PoP, which
   comes from SpaceX's address feed by country, region and city name, and a free point has
@@ -94,6 +97,9 @@ The `dashboard` step of the check builds the WebAssembly program and runs it in 
   131.9 E) with the three on-demand strategies must equal the native routing program's
   output for the same arguments: every non-numeric column, the drops file and the summary
   equal, every number within 1e-9 ms.
+- **While the run goes on** (Phase 7). In every run above, the rows handed over before the end
+  must be the beginning of the final routes CSV, and the page's reading of unfinished rows must
+  equal the saved story, what broke and the summary aside.
 
 Measured on 2026-11-27: no difference in either comparison; the largest delay difference is
 4.3e-14 ms. The delays differ in the last digits because WebAssembly's maths library is not

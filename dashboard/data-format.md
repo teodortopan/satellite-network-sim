@@ -320,7 +320,8 @@ The data check verifies every one byte for byte with its original. The manifest'
 | `arguments` | array of string | The landing page's `routing` arguments, with `{snapshot}`, `{ground}`, `{cities}` (a one-pair cities file), `{start_utc}`, `{duration_s}`, `{strategies}` (comma-separated) and `{drops}` (the drops CSV's path) in place of what a run chooses; `--out -` sends the routes CSV to the program's counted output |
 
 The program reads its arguments from `callMain` and writes `/run/routes.csv` (counting its
-lines into `Module.onRoutesLine`, for progress), `/run/summary.txt` and `/run/messages.txt`;
+lines into `Module.onRoutesLine`, for progress; the page also reads the file while the program
+writes it, to show the first steps before the run ends), `/run/summary.txt` and `/run/messages.txt`;
 the exit status is the routing program's (0, 1 if a check failed, 2 for bad arguments or
 inputs).
 
@@ -329,4 +330,8 @@ downloads every file of this block through the manifest (refusing a size that is
 manifest's), compiles the `.wasm` once and hands the worker the program's text, the compiled
 module and the inputs; the worker imports the program from a `blob:` URL, so the page works
 from any directory (a GitHub Pages sub-path included). A run covers the window's start to at
-most 600 s later, with `strategies`.
+most 600 s later, with `strategies`. While it goes on the worker hands over the routes CSV
+of the whole steps done so far, first after the first re-plan interval and then every half
+second; `partialDirections` (`src/engine/from-csv.ts`) turns it into the same shape, cut before
+a connection's break that has not ended, without what broke (only the drops CSV says) and
+without the summary.

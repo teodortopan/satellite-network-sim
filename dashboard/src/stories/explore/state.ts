@@ -174,7 +174,7 @@ function causeWords(cause: string): string {
 function mainCause(run: StrategyRun): { cause: string; drop: Drop | null } {
   let cause = '';
   let most = -1;
-  for (const [c, s] of Object.entries(run.summary.no_route_s)) {
+  for (const [c, s] of Object.entries(run.summary?.no_route_s ?? {})) {
     if (s > most) {
       most = s;
       cause = c;
@@ -193,7 +193,7 @@ export function headlineAt(direction: Direction, names: { from: string; to: stri
   const run = direction.strategies[HEADLINE_RULE];
   const trip = `${names.from} → ${names.to}`;
   if (run === undefined) return { kind: 'none', text: trip };
-  if (run.summary.ok_steps === 0) {
+  if (run.summary?.ok_steps === 0) {
     const { cause, drop } = mainCause(run);
     const e = drop?.element;
     const where = e?.kind === 'city' ? (e.site === direction.from ? names.from : e.site === direction.to ? names.to : null) : null;

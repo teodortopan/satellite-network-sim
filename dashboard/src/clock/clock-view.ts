@@ -114,10 +114,8 @@ export class ClockView {
     const pressed = String(c.playing);
     if (this.playButton.getAttribute('aria-pressed') !== pressed) this.playButton.setAttribute('aria-pressed', pressed);
     const t = String(c.t);
-    if (this.element.dataset.t !== t) {
-      if (!this.dragging) this.bar.value = t;
-      this.element.dataset.t = t;
-    }
+    if (!this.dragging && this.bar.value !== t) this.bar.value = t;
+    if (this.element.dataset.t !== t) this.element.dataset.t = t;
     setText(this.time, formatClock(c.t, c.span !== null));
     setText(this.speedLabel, formatSpeed(c.speed));
     let status = '';

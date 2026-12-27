@@ -58,6 +58,7 @@ function fake(exitCode = 0): Fake {
         options.onRoutesLine(lines);
         for (let k = 0; k < steps; k++) {
           for (let row = 0; row < 2 * strategies.length; row++) {
+            files.set('/run/routes.csv', csv);
             csv += `row ${k}\n`;
             options.onRoutesLine(++lines);
           }
@@ -165,6 +166,22 @@ describe('a run of the engine', () => {
     await expect(runEngine(request(f, { files: new Map() }))).rejects.toThrow(/engine\/snapshot\/gp.json was not given/);
     expect(f.calls).toEqual([]);
     expect(stepsOf(ENGINE, '2026-11-18T21:30:30', 420)).toBe(421);
+  });
+});
+
+describe('the rows of a run that goes on', () => {
+  it('are handed over in whole steps, first after one re-plan interval, each a beginning of the whole', async () => {
+    const f = fake();
+    const parts: [string, number][] = [];
+    const engine = { ...ENGINE, settings: { ...ENGINE.settings, replan_s: 3 } };
+    const result = await runEngine(request(f, { engine, duration_s: 9, onRows: (csv, steps) => parts.push([csv, steps]) }));
+    expect(parts.length).toBeGreaterThan(0);
+    // The stand-in's file, like the program's, is a little behind the lines it reports.
+    expect(parts[0]?.[1]).toBe(2);
+    for (const [csv, steps] of parts) {
+      expect(csv.split('\n')).toHaveLength(1 + steps * 6 + 1);
+      expect(result.routesCsv.startsWith(csv)).toBe(true);
+    }
   });
 });
 

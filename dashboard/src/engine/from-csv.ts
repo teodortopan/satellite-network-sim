@@ -290,48 +290,112 @@ function dropElement(r: Row, lookups: Lookups, where: string): DropElement | nul
   return null;
 }
 
+const laneKey = (from: string, to: string, strategy: string): string => [from, to, strategy].join('\t');
+
+/** The rows of a CSV by direction and strategy; a row of another one is refused. */
+function byLane(rows: readonly Row[], shape: RunShape, file: string): Map<string, Row[]> {
+  const lanes = new Map<string, Row[]>(shape.directions.flatMap(([a, b]) => shape.strategies.map((s) => [laneKey(a, b, s), []])));
+  rows.forEach((r, k) => {
+    const name = laneKey(r.from as string, r.to as string, r.strategy as string);
+    const list = lanes.get(name);
+    if (list === undefined) {
+      throw new EngineOutputError(file, `row ${k + 1}`, `${name.replaceAll('\t', ' ')} is not a direction and strategy of the run`);
+    }
+    list.push(r);
+  });
+  return lanes;
+}
+
 /** The route story's directions of one run (story-route.json "directions"). */
 export function directionsFromCsv(output: EngineOutput, shape: RunShape, lookups: Lookups): Direction[] {
+  const lanes = byLane(parseCsv(output.routesCsv, ROUTES_COLUMNS, 'routes CSV'), shape, 'routes CSV');
+  const drops = byLane(parseCsv(output.dropsCsv, DROPS_COLUMNS, 'drops CSV'), shape, 'drops CSV');
+  const summary = readSummary(output.summary);
+  return directionsOf(lanes, shape.duration_s + 1, shape, lookups, (key, where) => ({
+    drops: (drops.get(key) ?? []).map((r, k) => {
+      const at = `${where} drop ${k}`;
+      return {
+        start_s: secondsAfter(shape, r.start_utc as string, 'drops CSV', at),
+        length_s: decimal(r.length_s as string, 'drops CSV', at, 'length_s'),
+        cause: r.cause as string,
+        element: dropElement(r, lookups, at),
+      };
+    }),
+    summary: summaryOf(summary.get(key), where),
+  }));
+}
+
+export interface PartialRun {
+  directions: Direction[];
+  /** The last second that is known in every direction and strategy. */
+  knownUntil_s: number;
+}
+
+/**
+ * The same directions while the run is still going, from the routes CSV of its first steps
+ * (whole steps only): the same intervals and delays, cut at the last step known; no summary
+ * yet. A connection's break is there with its start, length and cause but not what broke,
+ * which only the drops CSV says, at the end of the run. A break that has not ended yet has no
+ * length, so the run is cut before it; null if that leaves nothing to show.
+ */
+export function partialDirections(routesCsv: string, shape: RunShape, lookups: Lookups): PartialRun | null {
+  const lanes = byLane(parseCsv(routesCsv, ROUTES_COLUMNS, 'routes CSV'), shape, 'routes CSV');
+  let steps = shape.duration_s + 1;
+  for (const rows of lanes.values()) {
+    let known = rows.length;
+    // Every step is there: no break goes on after the last.
+    if (known <= shape.duration_s) while (known > 0 && rows[known - 1]?.status === 'drop') known--;
+    steps = Math.min(steps, known);
+  }
+  // Cutting one lane may leave another in the middle of a break: cut before that too.
+  for (let cut = true; cut; ) {
+    cut = false;
+    for (const rows of lanes.values()) {
+      while (steps > 0 && steps < rows.length && rows[steps - 1]?.status === 'drop' && rows[steps]?.status === 'drop') {
+        steps--;
+        cut = true;
+      }
+    }
+  }
+  if (steps < 1) return null;
+  const known = new Map([...lanes].map(([key, rows]) => [key, rows.slice(0, steps)]));
+  const directions = directionsOf(known, steps, shape, lookups, (key) => ({ drops: dropsOf(known.get(key) ?? []), summary: null }));
+  return { directions, knownUntil_s: steps - 1 };
+}
+
+/** The breaks the rows of one lane show: each run of steps without a route, at a 1 s step. */
+function dropsOf(rows: readonly Row[]): Drop[] {
+  const drops: Drop[] = [];
+  rows.forEach((r, k) => {
+    if (r.status !== 'drop') return;
+    if (k > 0 && rows[k - 1]?.status === 'drop') (drops[drops.length - 1] as Drop).length_s++;
+    else drops.push({ start_s: k, length_s: 1, cause: r.drop_cause as string, element: null });
+  });
+  return drops;
+}
+
+function secondsAfter(shape: RunShape, text: string, file: string, where: string): number {
   const start = utcSeconds(shape.start_utc);
   if (start === null) throw new EngineOutputError('run', '', `start ${shape.start_utc} is not a time`);
-  const steps = shape.duration_s + 1;
-  const routes = parseCsv(output.routesCsv, ROUTES_COLUMNS, 'routes CSV');
-  const drops = parseCsv(output.dropsCsv, DROPS_COLUMNS, 'drops CSV');
-  const summary = readSummary(output.summary);
-  const key = (from: string, to: string, strategy: string): string => [from, to, strategy].join('\t');
-  const wanted = new Set(shape.directions.flatMap(([a, b]) => shape.strategies.map((s) => key(a, b, s))));
+  const t = utcSeconds(text);
+  if (t === null) throw new EngineOutputError(file, where, `time "${text}" is not YYYY-MM-DDTHH:MM:SS`);
+  return t - start;
+}
 
-  const lanes = new Map<string, Row[]>();
-  routes.forEach((r, k) => {
-    const name = key(r.from as string, r.to as string, r.strategy as string);
-    if (!wanted.has(name)) {
-      throw new EngineOutputError('routes CSV', `row ${k + 1}`, `${name.replaceAll('\t', ' ')} is not a direction and strategy of the run`);
-    }
-    const list = lanes.get(name) ?? [];
-    list.push(r);
-    lanes.set(name, list);
-  });
-  const laneDrops = new Map<string, Row[]>();
-  drops.forEach((r, k) => {
-    const name = key(r.from as string, r.to as string, r.strategy as string);
-    if (!wanted.has(name)) {
-      throw new EngineOutputError('drops CSV', `row ${k + 1}`, `${name.replaceAll('\t', ' ')} is not a direction and strategy of the run`);
-    }
-    const list = laneDrops.get(name) ?? [];
-    list.push(r);
-    laneDrops.set(name, list);
-  });
-  const secondsAfter = (text: string, file: string, where: string): number => {
-    const t = utcSeconds(text);
-    if (t === null) throw new EngineOutputError(file, where, `time "${text}" is not YYYY-MM-DDTHH:MM:SS`);
-    return t - start;
-  };
-
+/** The directions from the rows of `steps` steps per lane; `rest` gives a lane's other parts. */
+function directionsOf(
+  lanes: ReadonlyMap<string, readonly Row[]>,
+  steps: number,
+  shape: RunShape,
+  lookups: Lookups,
+  rest: (key: string, where: string) => Pick<StrategyRun, 'drops' | 'summary'>,
+): Direction[] {
   return shape.directions.map(([from, to]) => {
     const strategies: Record<string, StrategyRun> = {};
     for (const s of shape.strategies) {
       const where = `${from} -> ${to} ${s}`;
-      const rows = lanes.get(key(from, to, s)) ?? [];
+      const key = laneKey(from, to, s);
+      const rows = lanes.get(key) ?? [];
       if (rows.length !== steps) {
         throw new EngineOutputError('routes CSV', where, `${rows.length} rows, expected ${steps}`);
       }
@@ -339,7 +403,7 @@ export function directionsFromCsv(output: EngineOutput, shape: RunShape, lookups
       const intervals: RouteInterval[] = [];
       rows.forEach((r, k) => {
         const at = `${where} step ${k}`;
-        if (secondsAfter(r.utc as string, 'routes CSV', at) !== k) {
+        if (secondsAfter(shape, r.utc as string, 'routes CSV', at) !== k) {
           throw new EngineOutputError('routes CSV', at, `is at ${r.utc ?? ''}, not ${k} s after the start`);
         }
         if (r.status === 'drop') {
@@ -361,21 +425,7 @@ export function directionsFromCsv(output: EngineOutput, shape: RunShape, lookups
           intervals.push({ first_s: k, last_s: k, route, gateway });
         }
       });
-      const laneDropList: Drop[] = (laneDrops.get(key(from, to, s)) ?? []).map((r, k) => {
-        const at = `${where} drop ${k}`;
-        return {
-          start_s: secondsAfter(r.start_utc as string, 'drops CSV', at),
-          length_s: decimal(r.length_s as string, 'drops CSV', at, 'length_s'),
-          cause: r.cause as string,
-          element: dropElement(r, lookups, at),
-        };
-      });
-      strategies[s] = {
-        intervals,
-        delay_ms,
-        drops: laneDropList,
-        summary: summaryOf(summary.get(key(from, to, s)), where),
-      };
+      strategies[s] = { intervals, delay_ms, ...rest(key, where) };
     }
     return {
       from: lookup(lookups.city(from), 'routes CSV', '', `city ${from}`),

@@ -60,6 +60,12 @@ export interface EngineRequest {
   strategies?: readonly string[];
   /** After each completed time step (0 when the program starts stepping). */
   onProgress?: (stepsDone: number, stepsTotal: number) => void;
+  /**
+   * The routes CSV as far as it is written, whole time steps only, header included: first
+   * after the first re-plan interval, then every ROWS_EVERY_MS. The end of the run brings the
+   * rest with the result; until then the program's own checks have not run.
+   */
+  onRows?: (routesCsv: string, steps: number) => void;
 }
 
 export interface EngineResult {
@@ -87,6 +93,8 @@ export class EngineRequestError extends Error {
 const ROOT = '/data';
 const RUN = '/run';
 const MAX_NAME_LENGTH = 48;
+/** How often a run hands over the rows written so far. */
+const ROWS_EVERY_MS = 500;
 const UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
 
 /**
@@ -223,6 +231,16 @@ function moduleOptions(request: EngineRequest, onLine: (lines: number) => void, 
   };
 }
 
+/** The text up to and including line `lines`, or null if it has fewer. */
+function firstLines(text: string, lines: number): string | null {
+  let at = -1;
+  for (let k = 0; k < lines; k++) {
+    at = text.indexOf('\n', at + 1);
+    if (at < 0) return null;
+  }
+  return text.slice(0, at + 1);
+}
+
 /** Runs the routing program once; throws EngineRequestError before starting on a bad request. */
 export async function runEngine(request: EngineRequest): Promise<EngineResult> {
   const { engine } = request;
@@ -252,12 +270,31 @@ export async function runEngine(request: EngineRequest): Promise<EngineResult> {
   // Rows of the routes CSV: a header, then per step one per direction (both) and strategy.
   const rowsPerStep = 2 * strategies.length;
   let reported = -1;
+  let rowsAt = Number.POSITIVE_INFINITY;
   const onLine = (lines: number): void => {
     const done = Math.min(Math.floor(Math.max(lines - 1, 0) / rowsPerStep), stepsTotal);
     if (done > reported) {
       reported = done;
       request.onProgress?.(done, stepsTotal);
+      if (done === firstSteps || performance.now() >= rowsAt) handOver();
     }
+  };
+  const firstSteps = Math.ceil(engine.settings.replan_s / engine.settings.step_s);
+  let handed = 0;
+  /** The program's output file is in its in-memory file system, readable while it runs; the
+   * last few kilobytes can still be in the program's own buffer, so whole steps are counted
+   * in what the file holds. */
+  const handOver = (): void => {
+    if (request.onRows === undefined) return;
+    const text = fs.readFile(`${RUN}/routes.csv`, { encoding: 'utf8' });
+    let newlines = 0;
+    for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) newlines++;
+    const steps = Math.floor(Math.max(newlines - 1, 0) / rowsPerStep);
+    if (steps > handed) {
+      handed = steps;
+      request.onRows(firstLines(text, 1 + steps * rowsPerStep) ?? '', steps);
+    }
+    rowsAt = performance.now() + ROWS_EVERY_MS;
   };
   const log: string[] = [];
   const module = await request.factory(moduleOptions(request, onLine, log));
