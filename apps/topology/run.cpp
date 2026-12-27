@@ -33,6 +33,7 @@
 #include "satsim/orbit/element_selection.hpp"
 #include "satsim/orbit/element_set.hpp"
 #include "satsim/orbit/snapshot.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 #include "satsim/topology/geometry.hpp"
@@ -115,7 +116,8 @@ RunOutcome write_rows(const PreparedRun& run, std::ostream& csv, const RunHooks&
   const Options& options = run.options;
 
   // The ground sites: every city, then every gateway; their visibility in one pass.
-  app::StepSource steps(run, app::input_options_of(options), 1, 1, hooks.after_links);
+  parallel::Pool pool(options.threads);
+  app::StepSource steps(run, app::input_options_of(options), 1, 1, hooks.after_links, &pool);
   const std::span<const ground::GroundSite> sites = steps.sites();
   std::vector<ground::GroundSite> city_sites;
   std::vector<std::optional<ground::GroundSite>> home_pop_sites;

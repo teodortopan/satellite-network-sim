@@ -14,8 +14,8 @@ Only Docker is needed on the host.
 
 ```sh
 scripts/check.sh            # every step; exit 0 only if all pass
-scripts/check.sh valgrind   # one step: format, python-lint, asan-gcc, asan-clang, valgrind, tidy,
-                            # validate, validate-topology, validate-routing,
+scripts/check.sh valgrind   # one step: format, python-lint, asan-gcc, asan-clang, tsan, valgrind,
+                            # tidy, validate, validate-topology, validate-routing,
                             # validate-failures or dashboard
 scripts/check.sh tidy 1/2   # half of the files; the other half is tidy 2/2
 ```
@@ -53,6 +53,7 @@ files and of the Dockerfile. A push that changes only the page compiles no C++.
 | `format` | Any file in `include/`, `src/`, `apps/`, `tests/` that differs from `clang-format` output | Keeps diffs about behaviour, not whitespace |
 | `python-lint` | `ruff check` findings (pyflakes, pycodestyle, import order, bugbear, pyupgrade, simplifications) and any file in `python/` that differs from `ruff format` output. Settings in `ruff.toml`, ruff version pinned in `python/requirements.txt` | The Python tooling (data download, validation, plots) gets the same lint and format bar as the C++ |
 | `asan` (gcc, clang) | AddressSanitizer: heap/stack/global overflows, use-after-free, double free. LeakSanitizer: leaks at exit. UBSan: signed overflow, bad shifts, null or misaligned access, invalid casts, float-to-int overflow | The fast memory and UB check (~2x slowdown), so it runs every test. `-fno-sanitize-recover=all` makes the first report fail the test |
+| `tsan` | ThreadSanitizer: two threads reaching the same memory at the same time without a lock, at least one of them writing (a data race), and locks taken in an order that can stop both. Built with Clang, optimised (`RelWithDebInfo`). Runs the tests whose names contain `Pool` or `AnyNumberOfThreads`: the thread pool's own, the shared loops over satellites and ground sites, and a small run of `topology`, `routing` and `failures` on 1, 2, 4 and 7 threads | With `--threads` the programs share the work of a step among threads (`include/satsim/parallel/pool.hpp`). A race can give the right answer a thousand times and a wrong one once, so comparing outputs is not enough. It needs a build of its own, because it cannot share a program with AddressSanitizer. The rest of the engine is single-threaded, so the other tests are left out |
 | `valgrind` | Memcheck: reads of uninitialised memory, which ASan does not detect, plus invalid accesses and leaks. `--trace-children=yes` also checks the `propagate` program that the end-to-end test starts; `--error-exitcode=99` (a status the program never uses) makes a Valgrind error in it fail that test | Runs on a separate unsanitized `RelWithDebInfo` (`-O2`) build, so tests also run on optimised code where some bugs only appear |
 | `tidy` | clang-tidy `bugprone-*`, `performance-*`, most of `modernize-*` and `cppcoreguidelines-*`, and a set of `readability-*` checks on every `.cpp` in `src/`, `apps/` and `tests/`; any finding is an error | Catches suspicious code patterns the compiler accepts |
 | `validate-topology` | `topology` and `constellation` output on an ideal shell that disagrees with an independent Python model: a satellite in the wrong plane or slot, an element set from the wrong file, a wrong count of satellites, planes or laser links, a laser left without a partner, a different laser grid, elevation mask, ground link or shortest path (any row's status, laser hops, first or last satellite, or a one-way delay more than 1e-6 ms off). Builds both programs optimised without sanitizers and runs `python/validate_topology.py` | The unit tests check each piece of the topology on small hand-made cases; this checks the whole program on a full 1,584-satellite shell against code written separately (positions from python-sgp4 and Skyfield, the +Grid built from plane and slot indices, its own Dijkstra), and checks that model against the round-trip times the Hypatia paper published. Tolerances and measured values: `docs/phase-2-results.md` |
@@ -195,6 +196,5 @@ runs it, and that workflow starts only by hand from `main`.
 
 ## Deliberately deferred
 
-- **ThreadSanitizer**: nothing is multithreaded yet. Add a TSan job with the first thread.
 - **Coverage reports**: not useful until there is enough code to measure.
 - **Fuzzing**: add a libFuzzer target for the TLE parser once it exists.

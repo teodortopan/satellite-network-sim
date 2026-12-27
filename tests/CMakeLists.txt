@@ -18,6 +18,7 @@ satsim_enable_sanitizers(gtest_main)
 include(GoogleTest)
 
 add_subdirectory(support)
+add_subdirectory(parallel)
 add_subdirectory(core)
 add_subdirectory(time)
 add_subdirectory(frames)

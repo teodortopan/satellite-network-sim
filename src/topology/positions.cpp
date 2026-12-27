@@ -1,6 +1,7 @@
 #include "satsim/topology/positions.hpp"
 
 #include <Eigen/Core>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -14,10 +15,18 @@
 #include "satsim/frames/teme_ecef.hpp"
 #include "satsim/orbit/element_set.hpp"
 #include "satsim/orbit/propagator.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 
 namespace satsim::topology {
+
+namespace {
+
+// Satellites one thread takes at a time: about 0.1 ms of work.
+constexpr std::size_t kSatellitesPerRange = 64;
+
+}  // namespace
 
 bool is_plane_member(const constellation::Classification& classification,
                      std::size_t index) noexcept {
@@ -53,7 +62,7 @@ std::vector<std::optional<orbit::Propagator>> plane_member_propagators(
 
 StepPositions positions_at(std::span<const std::optional<orbit::Propagator>> propagators,
                            const time::UtcTime& utc,
-                           const time::EarthOrientation& earth_orientation) {
+                           const time::EarthOrientation& earth_orientation, parallel::Pool* pool) {
   StepPositions step{
       .utc = utc,
       .earth_orientation = earth_orientation,
@@ -62,19 +71,23 @@ StepPositions positions_at(std::span<const std::optional<orbit::Propagator>> pro
       .failed_count = 0};
   // The Earth's rotation is the same for the whole step.
   const frames::TemeToEcefRotation rotation(utc, earth_orientation);
-  for (std::size_t i = 0; i < propagators.size(); ++i) {
-    const std::optional<orbit::Propagator>& propagator = propagators[i];
-    if (!propagator.has_value()) {
-      continue;
+  const auto place_range = [&](std::size_t begin, std::size_t end) {
+    for (std::size_t i = begin; i < end; ++i) {
+      const std::optional<orbit::Propagator>& propagator = propagators[i];
+      if (!propagator.has_value()) {
+        continue;
+      }
+      const orbit::StateOrError state = propagator->propagate(utc);
+      if (const auto* teme = std::get_if<orbit::TemeState>(&state)) {
+        step.position_ecef_km[i] = rotation.to_ecef(teme->position_km);
+      } else {
+        step.propagation_error[i] = std::get<orbit::PropagationError>(state);
+      }
     }
-    const orbit::StateOrError state = propagator->propagate(utc);
-    if (const auto* teme = std::get_if<orbit::TemeState>(&state)) {
-      step.position_ecef_km[i] = rotation.to_ecef(teme->position_km);
-    } else {
-      step.propagation_error[i] = std::get<orbit::PropagationError>(state);
-      ++step.failed_count;
-    }
-  }
+  };
+  parallel::for_ranges(pool, propagators.size(), kSatellitesPerRange, place_range);
+  step.failed_count = static_cast<std::size_t>(
+      std::ranges::count_if(step.propagation_error, [](const auto& e) { return e.has_value(); }));
   return step;
 }
 

@@ -76,6 +76,8 @@ struct Options {
   /// --plan-time: the reference time of the classification and the link plan; nullopt means
   /// `start` (app::InputOptions::plan_time).
   std::optional<time::UtcTime> plan_time = std::nullopt;
+  /// --threads: how many threads share the work of a step (app::InputOptions::threads).
+  std::size_t threads = 1;
 };
 
 /// The outcome of parse_arguments: exactly one of options, help or error.

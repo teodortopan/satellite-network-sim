@@ -18,6 +18,7 @@
 #include "routing/engine.hpp"
 #include "routing/settings.hpp"
 #include "satsim/network/graph.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/routing/planner.hpp"
 #include "satsim/topology/ground_links.hpp"
 #include "satsim/topology/link_plan.hpp"
@@ -291,9 +292,9 @@ class FailureLoop {
   struct State;
 
   /// `network` without its plan (the loop's own, of timeline.links, is used). `timeline` must
-  /// outlive the loop.
+  /// outlive the loop, and so must `pool`, if given (routing_app::Engine).
   FailureLoop(const Timeline& timeline, routing_app::EngineNetwork network, LoopSettings settings,
-              LoopHooks hooks = {});
+              LoopHooks hooks = {}, parallel::Pool* pool = nullptr);
   ~FailureLoop();
   FailureLoop(const FailureLoop&) = delete;
   FailureLoop& operator=(const FailureLoop&) = delete;

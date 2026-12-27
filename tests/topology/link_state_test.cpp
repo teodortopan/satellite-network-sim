@@ -18,6 +18,7 @@
 #include "satsim/frames/teme_ecef.hpp"
 #include "satsim/orbit/element_set.hpp"
 #include "satsim/orbit/propagator.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/civil_time.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
@@ -323,11 +324,15 @@ TEST(PositionsTest, PropagatorsForPlaneMembersOnly) {
 TEST(PositionsTest, EveryStepEqualsOneSatelliteAtATimeToTheLastBit) {
   const satsim::constellation::testing::WalkerShell shell{
       .planes = 2, .per_plane = 4, .phasing = 1, .epoch = kEpoch};
-  std::vector<std::optional<satsim::orbit::Propagator>> propagators;
-  for (const auto& set : satsim::constellation::testing::walker_element_sets(shell)) {
-    propagators.emplace_back(
+  const auto sets = satsim::constellation::testing::walker_element_sets(shell);
+  std::vector<satsim::orbit::Propagator> satellites;
+  satellites.reserve(sets.size());
+  for (const auto& set : sets) {
+    satellites.push_back(
         std::get<satsim::orbit::Propagator>(satsim::orbit::Propagator::create(set)));
   }
+  const std::vector<std::optional<satsim::orbit::Propagator>> propagators(satellites.begin(),
+                                                                          satellites.end());
   for (int step = 0; step < 3; ++step) {
     const UtcTime utc =
         satsim::constellation::testing::utc(kEpoch).plus_seconds(1.0 + (600.0 * step));
@@ -335,13 +340,43 @@ TEST(PositionsTest, EveryStepEqualsOneSatelliteAtATimeToTheLastBit) {
                                              .polar_x_rad = 1e-6 * (step + 1),
                                              .polar_y_rad = -2e-6 * (step + 1)};
     const auto positions = satsim::topology::positions_at(propagators, utc, eop);
-    for (std::size_t i = 0; i < propagators.size(); ++i) {
-      const auto state = propagators[i].value().propagate(utc);
+    for (std::size_t i = 0; i < satellites.size(); ++i) {
+      const auto state = satellites[i].propagate(utc);
       const Eigen::Vector3d alone = satsim::frames::teme_to_ecef(
           std::get<satsim::orbit::TemeState>(state).position_km, utc, eop);
       EXPECT_TRUE(positions.position_ecef_km[i].value_or(Eigen::Vector3d::Zero()) == alone)
           << "step " << step << ", satellite " << i;
     }
+  }
+}
+
+// Satellites shared among threads give the positions, the errors and the count of errors of one
+// thread. Satellites 3, 80 and 149 have so much drag that they have decayed; 70 was rejected.
+TEST(PositionsTest, AnyNumberOfThreadsGivesTheSamePositions) {
+  const satsim::constellation::testing::WalkerShell shell{
+      .planes = 10, .per_plane = 15, .phasing = 1, .epoch = kEpoch};
+  auto sets = satsim::constellation::testing::walker_element_sets(shell);
+  for (const std::size_t i : {3U, 80U, 149U}) {
+    sets.at(i).bstar_per_earth_radius = 0.05;
+  }
+  std::vector<std::optional<satsim::orbit::Propagator>> propagators;
+  propagators.reserve(sets.size());
+  for (const auto& set : sets) {
+    propagators.emplace_back(
+        std::get<satsim::orbit::Propagator>(satsim::orbit::Propagator::create(set)));
+  }
+  propagators.at(70).reset();
+  const UtcTime utc = satsim::constellation::testing::utc(kEpoch).plus_seconds(40.0 * 86400.0);
+  const auto expected = satsim::topology::positions_at(propagators, utc, {});
+  EXPECT_EQ(expected.failed_count, 3U);
+  EXPECT_TRUE(expected.propagation_error.at(149).has_value());
+  EXPECT_FALSE(expected.propagation_error.at(70).has_value());
+  for (const std::size_t threads : {1U, 2U, 4U, 7U}) {
+    satsim::parallel::Pool pool(threads);
+    const auto positions = satsim::topology::positions_at(propagators, utc, {}, &pool);
+    EXPECT_TRUE(positions.position_ecef_km == expected.position_ecef_km) << threads << " threads";
+    EXPECT_TRUE(positions.propagation_error == expected.propagation_error) << threads << " threads";
+    EXPECT_EQ(positions.failed_count, expected.failed_count) << threads << " threads";
   }
 }
 

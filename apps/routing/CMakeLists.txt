@@ -5,7 +5,7 @@
 satsim_add_library(routing_app
   SOURCES settings.cpp graph.cpp engine.cpp arguments.cpp run.cpp
   DEPS satsim::app_inputs satsim::app_common satsim::routing satsim::network satsim::topology
-    satsim::constellation satsim::ground satsim::orbit satsim::time)
+    satsim::constellation satsim::ground satsim::orbit satsim::parallel satsim::time)
 # Headers are included as "routing/run.hpp".
 target_include_directories(satsim_routing_app PUBLIC "${PROJECT_SOURCE_DIR}/apps")
 target_link_libraries(satsim_routing_app PRIVATE satsim::core)

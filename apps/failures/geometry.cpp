@@ -18,6 +18,7 @@
 #include "satsim/frames/sun.hpp"
 #include "satsim/ground/sites.hpp"
 #include "satsim/orbit/propagator.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 #include "satsim/topology/ground_links.hpp"
@@ -49,7 +50,7 @@ const std::optional<Eigen::Vector3d>& position_of(const StepGeometry& step, std:
 }  // namespace
 
 SnapshotGeometry::SnapshotGeometry(const app::Inputs& inputs, const app::InputOptions& options,
-                                   std::size_t cache_steps)
+                                   parallel::Pool* pool, std::size_t cache_steps)
     : inputs_(&inputs),
       start_(options.start),
       step_ns_(options.step_ns),
@@ -57,7 +58,8 @@ SnapshotGeometry::SnapshotGeometry(const app::Inputs& inputs, const app::InputOp
       sites_(sites_of(inputs)),
       city_count_(inputs.cities.size()),
       visibility_(sites_, inputs.working, options.mask),
-      cache_steps_(std::max(cache_steps, std::size_t{1})) {}
+      cache_steps_(std::max(cache_steps, std::size_t{1})),
+      pool_(pool) {}
 
 const SnapshotGeometry::Cached* SnapshotGeometry::find(std::int64_t step) {
   const auto hit = std::find_if(cache_.begin(), cache_.end(),
@@ -90,8 +92,9 @@ const SnapshotGeometry::Cached& SnapshotGeometry::cached(std::int64_t step) {
     entry->geometry.city_visible.assign(city_count_, {});
     entry->geometry.gateway_visible.assign(sites_.size() - city_count_, {});
   } else {
-    topology::StepPositions positions = topology::positions_at(inputs_->propagators, utc, *eop);
-    std::vector<std::vector<topology::VisibleSatellite>> visible = visibility_.at(positions);
+    topology::StepPositions positions =
+        topology::positions_at(inputs_->propagators, utc, *eop, pool_);
+    std::vector<std::vector<topology::VisibleSatellite>> visible = visibility_.at(positions, pool_);
     const auto split = visible.begin() + static_cast<std::ptrdiff_t>(city_count_);
     entry->geometry.city_visible.assign(std::make_move_iterator(visible.begin()),
                                         std::make_move_iterator(split));

@@ -16,6 +16,7 @@
 #include "satsim/network/graph.hpp"
 #include "satsim/network/path.hpp"
 #include "satsim/network/shortest_path.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/routing/change.hpp"
 #include "satsim/routing/planner.hpp"
 #include "satsim/routing/strategy.hpp"
@@ -90,10 +91,12 @@ std::size_t full_steps_needed(const EngineSettings& settings) {
   return 1;
 }
 
-Engine::Engine(EngineNetwork network, EngineSettings settings, BeforeChecks before_checks)
+Engine::Engine(EngineNetwork network, EngineSettings settings, BeforeChecks before_checks,
+               parallel::Pool* pool)
     : network_(std::move(network)),
       settings_(std::move(settings)),
       before_checks_(std::move(before_checks)),
+      pool_(pool),
       builder_(GraphLayout(), *network_.plan, {}, {}, 0.0) {
   const std::size_t d_count = network_.directions.size();
   const std::size_t k_count = settings_.strategies.size();
@@ -767,6 +770,25 @@ LaneState Engine::evaluate(std::size_t d, std::size_t s, const StepGround& truth
   return state;
 }
 
+void Engine::search_from_every_sending_city() {
+  std::vector<std::size_t> sources;
+  sources.reserve(network_.directions.size());
+  for (const EngineDirection& dir : network_.directions) {
+    sources.push_back(builder_.layout().open_dish(dir.from));
+  }
+  std::sort(sources.begin(), sources.end());
+  sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
+  std::vector<network::ShortestPaths> trees(sources.size());
+  parallel::for_ranges(pool_, sources.size(), 1, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t i = begin; i < end; ++i) {
+      trees[i] = network::shortest_paths(step_graph_, sources[i]);
+    }
+  });
+  for (std::size_t i = 0; i < sources.size(); ++i) {
+    step_trees_.emplace(sources[i], std::move(trees[i]));
+  }
+}
+
 std::optional<std::string> Engine::step(std::int64_t k, const Lookahead& ahead,
                                         std::vector<RouteRow>& rows) {
   return step(k, ahead, ahead, rows);
@@ -790,18 +812,15 @@ std::optional<std::string> Engine::step(std::int64_t k, const Lookahead& truth,
   }
 
   const GraphLayout& l = builder_.layout();
+  search_from_every_sending_city();
   const std::size_t k_count = settings_.strategies.size();
   rows.assign(network_.directions.size() * k_count, RouteRow{});
   std::vector<std::optional<double>> ideal(network_.directions.size());
   for (std::size_t d = 0; d < network_.directions.size(); ++d) {
     const EngineDirection& dir = network_.directions[d];
-    const std::size_t open = l.open_dish(dir.from);
-    auto it = step_trees_.find(open);
-    if (it == step_trees_.end()) {
-      it = step_trees_.emplace(open, network::shortest_paths(step_graph_, open)).first;
-    }
-    if (it->second.reachable(target_node(d))) {
-      ideal[d] = it->second.delay_s[target_node(d)];
+    const network::ShortestPaths& tree = step_trees_.at(l.open_dish(dir.from));
+    if (tree.reachable(target_node(d))) {
+      ideal[d] = tree.delay_s[target_node(d)];
     }
     for (std::size_t s = 0; s < k_count; ++s) {
       RouteRow& row = rows[lane_index(d, s)];

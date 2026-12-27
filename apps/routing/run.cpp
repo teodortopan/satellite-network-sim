@@ -27,6 +27,7 @@
 #include "routing/graph.hpp"
 #include "routing/settings.hpp"
 #include "satsim/ground/distance.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/routing/planner.hpp"
 #include "satsim/routing/strategy.hpp"
 #include "satsim/topology/ground_links.hpp"
@@ -314,9 +315,10 @@ RunOutcome write_routes(const PreparedRun& run, std::ostream& csv, const RunHook
   const Options& o = run.options;
   const EngineSettings settings = settings_of(o);
   const app::InputOptions inputs = app::input_options_of(o);
-  Engine engine(network_of(run), settings, hooks.before_checks);
+  parallel::Pool pool(o.threads);
+  Engine engine(network_of(run), settings, hooks.before_checks, &pool);
   app::StepSource steps(run, inputs, position_steps_needed(settings, o.model),
-                        full_steps_needed(settings), hooks.after_links);
+                        full_steps_needed(settings), hooks.after_links, &pool);
   const double step_s = static_cast<double>(o.step_ns) / kNsPerS;
   const SnapshotLookahead ahead(steps, run.cities.size(), step_s);
   const GraphLayout& layout = engine.layout();

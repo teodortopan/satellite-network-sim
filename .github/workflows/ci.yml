@@ -78,6 +78,30 @@ jobs:
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
       - run: docker run --rm --cap-add=SYS_PTRACE -v "$PWD":/work -w /work satsim-ci scripts/ci.sh asan-${{ matrix.compiler }}
 
+  tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: satsim-ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Object files of the last run whose C++ and image were the same, or else of the last run.
+      - uses: actions/cache@v5
+        with:
+          path: build/ccache
+          key: ccache-tsan-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-tsan-${{ hashFiles('docker/Dockerfile') }}-
+      # As for asan.
+      - run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - run: docker run --rm --cap-add=SYS_PTRACE -v "$PWD":/work -w /work satsim-ci scripts/ci.sh tsan
+
   valgrind:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

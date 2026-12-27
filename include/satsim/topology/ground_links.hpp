@@ -9,6 +9,7 @@
 
 #include "satsim/constellation/classification.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/topology/geometry.hpp"
 #include "satsim/topology/positions.hpp"
 
@@ -71,8 +72,10 @@ class GroundVisibility {
 
   /// For each site (in constructor order), the plane members at or above its mask at the
   /// step, in increasing satellite index (so increasing catalogue number). Satellites without
-  /// a position at the step are skipped.
-  [[nodiscard]] std::vector<std::vector<VisibleSatellite>> at(const StepPositions& positions) const;
+  /// a position at the step are skipped. `pool`, if given, shares the sites among its threads;
+  /// the result is the same.
+  [[nodiscard]] std::vector<std::vector<VisibleSatellite>> at(const StepPositions& positions,
+                                                              parallel::Pool* pool = nullptr) const;
 
   [[nodiscard]] std::size_t site_count() const noexcept { return sites_.size(); }
 

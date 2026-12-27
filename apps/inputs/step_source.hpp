@@ -10,6 +10,7 @@
 
 #include "inputs/inputs.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/topology/ground_links.hpp"
 #include "satsim/topology/link_state.hpp"
 #include "satsim/topology/positions.hpp"
@@ -37,9 +38,10 @@ using AfterLinks = std::function<void(topology::StepPositions&, topology::StepLi
 class StepSource {
  public:
   /// `inputs` must outlive the source. The run's start, step, limits and mask come from
-  /// `options`.
+  /// `options`. `pool`, if given, must outlive the source too; it shares each step's positions
+  /// and ground links among its threads, with the same result.
   StepSource(const Inputs& inputs, const InputOptions& options, std::size_t position_window,
-             std::size_t full_window, AfterLinks after_links = {});
+             std::size_t full_window, AfterLinks after_links = {}, parallel::Pool* pool = nullptr);
 
   /// Moves to the next step (the first call moves to step 0) and fills the window. Returns an
   /// error naming the time if a step has no Earth-orientation values.
@@ -88,6 +90,7 @@ class StepSource {
   std::size_t position_window_;
   std::size_t full_window_;
   AfterLinks after_links_;
+  parallel::Pool* pool_;
   std::vector<ground::GroundSite> sites_;
   std::size_t city_count_;
   topology::GroundVisibility visibility_;

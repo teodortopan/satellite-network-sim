@@ -15,6 +15,7 @@
 #include "routing/settings.hpp"
 #include "satsim/network/graph.hpp"
 #include "satsim/network/shortest_path.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/routing/planner.hpp"
 #include "satsim/routing/strategy.hpp"
 #include "satsim/topology/ground_links.hpp"
@@ -223,8 +224,11 @@ using BeforeChecks = std::function<void(RouteRow&)>;
 class Engine {
  public:
   /// Preconditions: settings.strategies not empty; replan_ns and slot_ns positive multiples of
-  /// step_ns; network.plan set; directions name cities below city_count.
-  Engine(EngineNetwork network, EngineSettings settings, BeforeChecks before_checks = {});
+  /// step_ns; network.plan set; directions name cities below city_count. `pool`, if given, must
+  /// outlive the engine; it shares each step's searches, one per sending city, among its threads,
+  /// with the same result.
+  Engine(EngineNetwork network, EngineSettings settings, BeforeChecks before_checks = {},
+         parallel::Pool* pool = nullptr);
 
   /// Step number k (from 0, called in order). Writes one row per direction and strategy into
   /// `rows`, direction-major. Returns an error only if a graph cannot be built.
@@ -383,6 +387,8 @@ class Engine {
                                         std::map<std::size_t, network::ShortestPaths>& cache) const;
   [[nodiscard]] bool route_hops_exist(const StepGround& now, const routing::Route& route,
                                       std::size_t d, std::size_t s) const;
+  // Fills step_trees_ with the tree from the open dish of every city a direction leaves.
+  void search_from_every_sending_city();
   // The plan of every lane on the view; `same`: the view is the truth's object (the step
   // graph and its trees are then the planning graph's).
   void plan_all(std::int64_t k, const Lookahead& view, const StepGround& seen, bool same,
@@ -393,6 +399,7 @@ class Engine {
   EngineNetwork network_;
   EngineSettings settings_;
   BeforeChecks before_checks_;
+  parallel::Pool* pool_;
   GraphBuilder builder_;
   std::int64_t replan_steps_ = 1;
   std::int64_t slot_steps_ = 1;

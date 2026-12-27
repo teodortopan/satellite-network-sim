@@ -212,6 +212,30 @@ TEST(RoutingRunTest, LowestDelayEveryStepEqualsTheTopologyProgramInBothModels) {
   }
 }
 
+// The routes and the summary do not depend on the number of threads: every strategy, with plans
+// held for two steps.
+TEST(RoutingRunTest, AnyNumberOfThreadsGivesTheSameBytes) {
+  app::PreparedRun run = routing_run();
+  run.options.strategies =
+      strategies({"lowest-delay", "keep-until-broken", "threshold:5ms", "longest-lived"});
+  run.options.replan_ns = 2 * kStepS * kNs;
+  std::string routes;
+  std::string summary;
+  for (const std::size_t threads : {1U, 2U, 4U, 7U}) {
+    run.options.threads = threads;
+    const Written w = write(run);
+    std::ostringstream text;
+    app::write_summary(run, w.outcome.statistics, text);
+    if (threads == 1) {
+      routes = w.csv;
+      summary = text.str();
+    }
+    EXPECT_TRUE(w.csv == routes) << threads << " threads";
+    EXPECT_EQ(text.str(), summary) << threads << " threads";
+  }
+  EXPECT_EQ(parse_csv(routes).size(), 1U + kSteps * run.directions.size() * 4U);
+}
+
 // The end node's edge from each gateway is the fibre from the gateway to the sender's home PoP
 // plus the fibre from the PoP to the destination; a sender without a PoP has none.
 void EndDelaysAreTheFibreThroughTheHomePop() {

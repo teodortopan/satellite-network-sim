@@ -131,6 +131,13 @@ TEST(FailuresArgumentsTest, EveryOptionOfItsOwn) {
   EXPECT_EQ(o.routing.drops_out.value_or("").string(), "d.csv");
 }
 
+TEST(FailuresArgumentsTest, Threads) {
+  EXPECT_EQ(options_of(parse_arguments(kRequired)).routing.threads, 1U);
+  EXPECT_EQ(options_of(parse_with({"--threads", "3"})).routing.threads, 3U);
+  EXPECT_EQ(error_of(parse_with({"--threads", "257"})),
+            "--threads \"257\" is not a whole number from 1 to 256");
+}
+
 TEST(FailuresArgumentsTest, ReactionLists) {
   EXPECT_EQ(
       options_of(parse_replacing("--reactions", "local-repair,planner,flooding")).reactions,

@@ -17,6 +17,7 @@
 #include "ideal.hpp"
 #include "satsim/constellation/classification.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/civil_time.hpp"
 #include "satsim/topology/geometry.hpp"
 #include "satsim/topology/link_state.hpp"
@@ -194,6 +195,37 @@ TEST(GroundVisibilityTest, SameAsExhaustiveSearch) {
                                                     positions, {}, sites, visible, settings)
                   .total(),
               0U);
+  }
+}
+
+// Sites shared among threads see what they see from one: every satellite and every angle.
+TEST(GroundVisibilityTest, AnyNumberOfThreadsGivesTheSameSatellites) {
+  const std::array<satsim::topology::testing::WalkerShell, 1> shells = {
+      satsim::topology::testing::WalkerShell{.planes = 12,
+                                             .per_plane = 10,
+                                             .inclination_deg = 53.0,
+                                             .height_km = 470.0,
+                                             .phasing = 5,
+                                             .epoch = kEpoch}};
+  const auto ideal = satsim::topology::testing::ideal_shells(shells);
+  const auto positions =
+      step_positions(satsim::constellation::testing::utc(kEpoch), ideal.positions_ecef_km);
+  std::vector<GroundSite> sites;
+  for (std::size_t i = 0; i < 14; ++i) {
+    sites.push_back(make_ground_site("site", -60.0 + (9.0 * static_cast<double>(i)),
+                                     -170.0 + (25.0 * static_cast<double>(i))));
+  }
+  const GroundVisibility visibility(sites, ideal.classification,
+                                    {.min_elevation_rad = 5.0 * kRadPerDeg});
+  const auto expected = visibility.at(positions);
+  std::size_t seen = 0;
+  for (const auto& visible : expected) {
+    seen += visible.size();
+  }
+  EXPECT_GT(seen, sites.size());
+  for (const std::size_t threads : {1U, 2U, 4U, 7U}) {
+    satsim::parallel::Pool pool(threads);
+    EXPECT_TRUE(visibility.at(positions, &pool) == expected) << threads << " threads";
   }
 }
 

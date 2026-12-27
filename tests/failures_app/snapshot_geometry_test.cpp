@@ -68,7 +68,7 @@ void expect_same_as_step_source(satsim::app::InputOptions options) {
   ASSERT_GT(city_links, 0U);
 
   // A cache of two steps, asked in an order that evicts.
-  satsim::failures_app::SnapshotGeometry geometry(inputs, options, 2);
+  satsim::failures_app::SnapshotGeometry geometry(inputs, options, nullptr, 2);
   for (const std::int64_t k : {3, 0, 2, 0, 1, 3}) {
     const auto& e = expected[static_cast<std::size_t>(k)];
     for (std::size_t i = 0; i < inputs.plan.links.size(); ++i) {

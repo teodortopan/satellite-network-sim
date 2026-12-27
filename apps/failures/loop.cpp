@@ -29,6 +29,7 @@
 #include "satsim/network/path.hpp"
 #include "satsim/network/paths_to.hpp"
 #include "satsim/network/shortest_path.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/routing/forwarding.hpp"
 #include "satsim/routing/planner.hpp"
 #include "satsim/routing/strategy.hpp"
@@ -323,7 +324,7 @@ struct FailureLoop::State {
 };
 
 FailureLoop::FailureLoop(const Timeline& timeline, routing_app::EngineNetwork network,
-                         LoopSettings settings, LoopHooks hooks)
+                         LoopSettings settings, LoopHooks hooks, parallel::Pool* pool)
     : state_(std::make_unique<State>(timeline, std::move(network), std::move(settings),
                                      std::move(hooks))) {
   State& st = *state_;
@@ -375,8 +376,8 @@ FailureLoop::FailureLoop(const Timeline& timeline, routing_app::EngineNetwork ne
   for (const LaneKind kind : kinds) {
     Slot slot;
     slot.kind = kind;
-    slot.engine =
-        std::make_unique<Engine>(st.network, st.settings.engine, st.hooks.engine_before_checks);
+    slot.engine = std::make_unique<Engine>(st.network, st.settings.engine,
+                                           st.hooks.engine_before_checks, pool);
     slot.status.assign(lanes, Status{});
     slot.open.assign(lanes, std::nullopt);
     slot.last_closed.assign(lanes, std::nullopt);

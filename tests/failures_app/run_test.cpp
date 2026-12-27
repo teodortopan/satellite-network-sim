@@ -123,6 +123,18 @@ std::string header_of(std::span<const std::string_view> columns) {
   return h;
 }
 
+// The first satellite of the first direction's lowest-delay route at 15 s, from the rows of a
+// run without failures; empty if there is none.
+std::string first_satellite_at_15_s(const Rows& routes) {
+  for (std::size_t i = 1; i < routes.size(); ++i) {
+    const std::vector<std::string>& row = routes[i];
+    if (row[0] == "2026-11-18T12:00:15" && row[6] == "lowest-delay" && row[21] == "baseline") {
+      return row[13];
+    }
+  }
+  return {};
+}
+
 // With no failure file every lane's Phase 3 columns are the routing program's, in both models
 // (spec 4.2): the rows of one step and direction come lane by lane.
 TEST(FailuresRunTest, NoFailureEveryLaneEqualsTheRoutingProgram) {
@@ -251,13 +263,7 @@ TEST(FailuresRunTest, OneFailureEveryFile) {
   std::ostringstream clean_routes;
   ASSERT_FALSE(fa::write_failure_routes(clean, clean_routes, nullptr).error.has_value());
   const Rows c = parse_csv(clean_routes.str());
-  std::string first;
-  for (std::size_t i = 1; i < c.size(); ++i) {
-    if (c[i][0] == "2026-11-18T12:00:15" && c[i][6] == "lowest-delay" && c[i][21] == "baseline") {
-      first = c[i][13];
-      break;
-    }
-  }
+  const std::string first = first_satellite_at_15_s(c);
   ASSERT_FALSE(first.empty());
   const fs::path failures = dir.path() / "failures.csv";
   {
@@ -368,13 +374,7 @@ TEST(FailuresRunTest, OneFailureWithFlooding) {
   std::ostringstream clean_routes;
   ASSERT_FALSE(fa::write_failure_routes(clean, clean_routes, nullptr).error.has_value());
   const Rows c = parse_csv(clean_routes.str());
-  std::string first;
-  for (std::size_t i = 1; i < c.size(); ++i) {
-    if (c[i][0] == "2026-11-18T12:00:15" && c[i][6] == "lowest-delay" && c[i][21] == "baseline") {
-      first = c[i][13];
-      break;
-    }
-  }
+  const std::string first = first_satellite_at_15_s(c);
   ASSERT_FALSE(first.empty());
   const fs::path failures = dir.path() / "failures.csv";
   {
@@ -451,6 +451,50 @@ TEST(FailuresRunTest, OneFailureWithFlooding) {
   EXPECT_EQ(measures[2][18], std::to_string(sent));
   EXPECT_EQ(measures[3][6], "planner");
   EXPECT_EQ(measures[3][5], "keep-until-broken");
+}
+
+// No file the program writes, nor its summary, depends on the number of threads: one satellite
+// fails, with every reaction.
+TEST(FailuresRunTest, AnyNumberOfThreadsGivesTheSameBytes) {
+  std::ostringstream clean;
+  ASSERT_FALSE(fa::write_failure_routes(prepare(options_of(args("-", "realistic"))), clean, nullptr)
+                   .error.has_value());
+  const std::string first = first_satellite_at_15_s(parse_csv(clean.str()));
+  ASSERT_FALSE(first.empty());
+  const fs::path dir = snapshot().dir.path();  // A test has one scratch directory.
+  const fs::path failures = dir / "failures.csv";
+  {
+    std::ofstream file(failures);
+    file << "kind,norad_cat_id_a,norad_cat_id_b,gateway,start_utc,length_s\n"
+         << "satellite," << first << ",,,2026-11-18T12:00:15,\n";
+  }
+  // Written over by each run, so that the summary, which names them, can be compared too.
+  std::vector<std::string> a = args(dir / "routes.csv", "realistic");
+  a.back() = "planner,local-repair,flooding";
+  a.insert(a.end(), {"--failures", failures.string()});
+  std::vector<fs::path> files = {dir / "routes.csv"};
+  for (const std::string name : {"drops", "events", "facts", "floods", "measures", "network"}) {
+    files.push_back(dir / (name + ".csv"));
+    a.insert(a.end(), {"--" + name + "-out", files.back().string()});
+  }
+  a.insert(a.end(), {"--threads", ""});
+  std::vector<std::string> expected;
+  for (const std::string threads : {"1", "2", "4", "7"}) {
+    a.back() = threads;
+    std::vector<std::string> got(1);
+    ASSERT_EQ(run_main(a, got.data()), 0) << got[0];
+    for (const fs::path& file : files) {
+      got.push_back(read_file(file));
+      EXPECT_FALSE(got.back().empty()) << file;
+    }
+    if (expected.empty()) {
+      expected = got;
+    }
+    EXPECT_EQ(got[0], expected[0]) << threads << " threads";
+    for (std::size_t i = 1; i < got.size(); ++i) {
+      EXPECT_TRUE(got[i] == expected.at(i)) << files[i - 1] << ", " << threads << " threads";
+    }
+  }
 }
 
 TEST(FailuresRunTest, RefusalsOfTheRun) {

@@ -112,6 +112,9 @@ struct InputOptions {
   /// (Phase 4 spec 4.10 --plan-time); nullopt means `start`. Any time the Earth-orientation
   /// table covers, before or after the start. A links file is read the same either way.
   std::optional<time::UtcTime> plan_time = std::nullopt;
+  /// Threads that share the work of a step (parallel::Pool). It changes how long a run takes and
+  /// nothing it writes.
+  std::size_t threads = 1;
   /// Steps after the last one whose Earth-orientation values must also exist: the look-ahead
   /// of a program that predicts beyond the run (0 for none).
   std::int64_t lookahead_steps = 0;
@@ -137,6 +140,7 @@ template <typename O>
                       .links_file = o.links_file,
                       .max_lasers = o.max_lasers,
                       .plan_time = o.plan_time,
+                      .threads = o.threads,
                       .lookahead_steps = 0};
 }
 
@@ -160,6 +164,7 @@ void assign_input_options(O& o, const InputOptions& in) {
   o.links_file = in.links_file;
   o.max_lasers = in.max_lasers;
   o.plan_time = in.plan_time;
+  o.threads = in.threads;
 }
 
 /// One direction of a selected city pair.

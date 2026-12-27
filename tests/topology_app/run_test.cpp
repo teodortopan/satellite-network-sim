@@ -401,6 +401,28 @@ INSTANTIATE_TEST_SUITE_P(BothModels, TopologyRunTest,
                                                                                      : "BestCase";
                          });
 
+// The CSV and the summary do not depend on the number of threads.
+TEST(TopologyRunTest, AnyNumberOfThreadsGivesTheSameBytes) {
+  const Snapshot snapshot;
+  app::PreparedRun run = prepare(fixture::fixture_options(
+      snapshot.dir.path(), 60, 60, topology::LaserPattern::kThree, app::EndpointModel::kRealistic));
+  std::string csv;
+  std::string summary;
+  for (const std::size_t threads : {1U, 2U, 4U, 7U}) {
+    run.options.threads = threads;
+    const Written w = write(run);
+    std::ostringstream text;
+    app::write_summary(run, w.outcome.statistics, text);
+    if (threads == 1) {
+      csv = w.csv;
+      summary = text.str();
+    }
+    EXPECT_TRUE(w.csv == csv) << threads << " threads";
+    EXPECT_EQ(text.str(), summary) << threads << " threads";
+  }
+  EXPECT_EQ(parse_csv(csv).size(), 1U + 2U * 6U);
+}
+
 TEST(TopologyRunTest, GammaHasNoServiceAndItsFieldsAreEmpty) {
   const Snapshot snapshot;
   const app::Options o = fixture::fixture_options(
