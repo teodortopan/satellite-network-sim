@@ -1,6 +1,7 @@
 # Phase 7 plan: a faster page, a clearer page, faster runs
 
-**Status:** proposed 2026-12-27, not started. It starts when the owner says so.
+**Status:** approved 2026-12-27 with both of its open choices decided: `whole-interval` on the
+landing page and in "Try it" (1e), and one accent colour for the active route or a failure (2).
 
 ## Context
 
@@ -80,7 +81,7 @@ machine are too noisy to pass or fail on. Done when it reproduces the baseline a
 | 1b | **One file per route direction** in place of the single 6.4 MB `story-route.json`, plus a small index file | the export, the data check, `src/stories/route/data.ts`, `scripts/check-engine.ts` | A story loads only the direction on screen; every number is still checked |
 | 1c | **No drawing while nothing changes.** A frame is drawn only when the clock runs, the camera moves, the window changes size, data arrives or a control is used | `src/ui/controls.ts`, `src/globe/stage.ts`, each story | A test counts zero draws in two seconds of pause and at least one after each of those events |
 | 1d | **The first route early.** The worker hands over rows as the engine writes them. The page shows the route as soon as the first plan is complete and lets the clock run only as far as the rows go | `apps/routing_wasm/main.cpp`, `src/engine/`, `src/stories/explore/` | The rows handed over, joined, equal the final CSV; Cancel works at any point; a failed check at the end of the run still shows as an error |
-| 1e | **Planner `whole-interval`** on the landing page and in "Try it". Starts only with the owner's yes | the export, `src/stories/explore/`, `scripts/check-engine.ts`, `docs/phase-6-playground.md` 3.2 | See below |
+| 1e | **Planner `whole-interval`** on the landing page and in "Try it" | the export, `src/stories/explore/`, `scripts/check-engine.ts`, `docs/phase-6-playground.md` 3.2 | See below |
 
 **On 1a.** Files stay 32-bit floats at first. If one chunk with the rest of the landing page
 is still over the target, positions are also packed as whole numbers of 10 m steps (measured:
@@ -130,8 +131,8 @@ in 2d and 2e to check the new rules: the globe and the sentence on the first scr
 1440x900 and 390x844, at most 60 words and 6 controls visible before the visitor acts, and
 every listed term with its definition. The checks that compare numbers with the engine stay.
 
-**Colour** follows Phase 6, decision 3 (black, white and greys, with a test that fails on any
-hue) unless the owner has changed that decision by then.
+**Colour:** black, white and greys, as Phase 6 decided, plus one accent colour for the active
+route or a failure. The test that fails on any hue then fails on any hue but the accent.
 
 ## 3. Engine
 
