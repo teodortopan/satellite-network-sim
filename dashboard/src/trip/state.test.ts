@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Place } from '../../data/places';
-import { DROPS_COLUMNS, directionsFromCsv, LEGS_COLUMNS, ROUTES_COLUMNS, type Lookups } from '../../engine/from-csv';
-import type { EngineManifest } from '../../engine/settings';
-import type { Direction } from '../route/data';
-import { decodeTrip, encodeTrip, headlineAt, nearestPlace, pairProblem, pairProblemText, pointName, runWindow, windowWords } from './state';
+import type { Place } from '../data/places';
+import { DROPS_COLUMNS, directionsFromCsv, LEGS_COLUMNS, ROUTES_COLUMNS, type Lookups } from '../engine/from-csv';
+import type { EngineManifest } from '../engine/settings';
+import type { Direction } from '../stories/route/data';
+import { decodeTrip, encodeTrip, headlineAt, nearestPlace, noExitText, pairProblem, pairProblemText, pointName, runWindow, samePair, sameTrip, windowWords } from './state';
 
 // ---------------------------------------------------------------------------------------
 // A hand-made engine output: Lagos and Sydney, both directions, lowest-delay only, 4 s (5
@@ -119,26 +119,27 @@ describe('the headline, from the engine output', () => {
   it('gives the fastest rule’s delay and satellites at the clock’s time', () => {
     const [forward] = connected();
     const h0 = headlineAt(forward as Direction, NAMES, 0);
-    expect(h0).toEqual({ kind: 'route', text: 'Lagos → Sydney: about 80.3 ms one way, through 3 satellites', delay_ms: 80.25, satellites: 3 });
+    expect(h0).toEqual({ kind: 'route', step: 0, delay_ms: 80.25, satellites: 3 });
     const h1 = headlineAt(forward as Direction, NAMES, 1.9);
     expect(h1.kind === 'route' && h1.delay_ms).toBe(80.5);
     const h3 = headlineAt(forward as Direction, NAMES, 3);
-    expect(h3).toEqual({ kind: 'route', text: 'Lagos → Sydney: about 82.1 ms one way, through 2 satellites', delay_ms: 82.125, satellites: 2 });
-    expect(headlineAt(forward as Direction, NAMES, 4).text).toBe('Lagos → Sydney: about 81 ms one way, through 2 satellites');
+    expect(h3).toEqual({ kind: 'route', step: 3, delay_ms: 82.125, satellites: 2 });
+    expect(headlineAt(forward as Direction, NAMES, 4)).toEqual({ kind: 'route', step: 4, delay_ms: 81, satellites: 2 });
   });
 
   it('says there is no connection at a moment without one, with the engine’s cause', () => {
     const [forward] = connected();
     expect(headlineAt(forward as Direction, NAMES, 2.5)).toEqual({
       kind: 'drop',
-      text: 'Lagos → Sydney: no connection at this moment, because the link between a place and its satellite was lost',
+      text: 'can’t get through at this moment',
+      why: 'Because the link between a place and its satellite was lost.',
       cause: 'ground_link_lost',
     });
   });
 
   it('follows the other direction with the names given', () => {
     const [, backward] = connected();
-    expect(headlineAt(backward as Direction, { from: 'Sydney', to: 'Lagos' }, 2).text).toBe('Sydney → Lagos: about 90 ms one way, through 1 satellite');
+    expect(headlineAt(backward as Direction, { from: 'Sydney', to: 'Lagos' }, 2)).toEqual({ kind: 'route', step: 2, delay_ms: 90, satellites: 1 });
   });
 
   it('says plainly when no satellite comes within view of a place for the whole run', () => {
@@ -152,11 +153,12 @@ describe('the headline, from the engine output', () => {
     for (const t of [0, 2, 4]) {
       expect(headlineAt(forward as Direction, NAMES, t)).toEqual({
         kind: 'never',
-        text: 'No Starlink satellite of this snapshot passes within view of Sydney during these minutes, so no message can get through.',
+        text: 'can’t get through at any moment of these minutes',
+        why: 'Because no Starlink satellite of that day passes within view of Sydney.',
         cause: 'no_coverage',
       });
     }
-    expect(headlineAt(backward as Direction, { from: 'Sydney', to: 'Lagos' }, 0).text).toContain('within view of Sydney');
+    expect(headlineAt(backward as Direction, { from: 'Sydney', to: 'Lagos' }, 0)).toMatchObject({ kind: 'never', why: expect.stringContaining('within view of Sydney') as string });
   });
 
   it('names another cause of a run without any connection in plain words', () => {
@@ -165,7 +167,8 @@ describe('the headline, from the engine output', () => {
     const [forward] = directions(rows, drops, summary(lane(0, ' no_path 5.0 s', 1, 'none'), lane(5, ' none', 0, DELAY)));
     expect(headlineAt(forward as Direction, NAMES, 1)).toEqual({
       kind: 'never',
-      text: 'No connection between Lagos and Sydney at any moment of these minutes: no chain of satellites joins the two places.',
+      text: 'can’t get through at any moment of these minutes',
+      why: 'Because no chain of satellites joins the two places.',
       cause: 'no_path',
     });
   });
@@ -192,8 +195,20 @@ describe('the address keeps the choice', () => {
   });
 });
 
+describe('two trips', () => {
+  const [a, b, c] = [{ name: 'A', lat_deg: 1, lon_deg: 2 }, { name: 'B', lat_deg: 3, lon_deg: 4 }, { name: 'C', lat_deg: 5, lon_deg: 6 }];
+
+  it('are the same with the same ends in the same order, and one pair there or back', () => {
+    expect(sameTrip({ from: a, to: b }, { from: { ...a, name: 'other name' }, to: b })).toBe(true);
+    expect(sameTrip({ from: a, to: b }, { from: b, to: a })).toBe(false);
+    expect(samePair({ from: a, to: b }, { from: b, to: a })).toBe(true);
+    // One end in common is another trip: its customer's path is not this one's.
+    expect(samePair({ from: a, to: b }, { from: a, to: c })).toBe(false);
+  });
+});
+
 describe('places picked on the globe', () => {
-  const place = (name: string, lat: number, lon: number, population: number): Place => ({ name, region: '', country: 'C', lat_deg: lat, lon_deg: lon, population, countryCode: '' });
+  const place = (name: string, lat: number, lon: number, population: number): Place => ({ name, region: '', country: 'C', lat_deg: lat, lon_deg: lon, population, countryCode: 'CC' });
   const places = [place('Leiden', 52.16, 4.49, 120_000), place('The Hague', 52.08, 4.27, 500_000), place('Faraway', 10, 10, 1)];
 
   it('are named by their coordinates', () => {
@@ -235,4 +250,9 @@ describe('the run of the page', () => {
   it('is described by its day and minutes', () => {
     expect(windowWords(START, 420)).toBe('7 minutes of 18 November 2026, from 21:30:30 to 21:37:30 UTC (world time)');
   });
+});
+
+it('says why a place has no exit point, with its country when a town is near', () => {
+  expect(noExitText('Tehran', 'Iran')).toBe('Starlink’s public lists show no customers in Iran, so there is no exit point for Tehran.');
+  expect(noExitText('Point at 10.0° S, 120.0° W', null)).toContain('No town is near Point at 10.0° S');
 });

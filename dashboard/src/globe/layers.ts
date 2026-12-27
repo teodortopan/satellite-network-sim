@@ -4,6 +4,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Color,
   DynamicDrawUsage,
   Float32BufferAttribute,
@@ -16,12 +17,13 @@ import {
   Points,
   ShaderMaterial,
   SphereGeometry,
+  SRGBColorSpace,
   type InterleavedBufferAttribute,
 } from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { mesh } from 'topojson-client';
+import { feature, mesh } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import land110m from 'world-atlas/land-110m.json';
 import { SHAPE_CODE, type DotShape, type LineStyle } from '../theme';
@@ -52,6 +54,70 @@ export function earth(palette: Palette): Group {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(vertices, 3));
   group.add(new LineSegments(geometry, new LineBasicMaterial({ color: palette.land })));
+  return group;
+}
+
+/** A ring of longitudes and latitudes laid flat without jumps: past the date line the longitude
+ * goes on (181, 182) instead of starting at -179. A ring around a pole (Antarctica) is closed
+ * along the pole. */
+export function flatRing(ring: readonly (readonly number[])[]): [number, number][] {
+  const out: [number, number][] = [];
+  let turn = 0;
+  let last: number | null = null;
+  let sum = 0;
+  for (const [lon = 0, lat = 0] of ring) {
+    if (last !== null && lon - last > 180) turn -= 360;
+    if (last !== null && lon - last < -180) turn += 360;
+    last = lon;
+    sum += lat;
+    out.push([lon + turn, lat]);
+  }
+  const [first, end] = [out[0], out.at(-1)];
+  if (first !== undefined && end !== undefined && Math.abs(end[0] - first[0]) > 180) {
+    const pole = sum < 0 ? -90 : 90;
+    out.push([end[0], pole], [first[0], pole]);
+  }
+  return out;
+}
+
+/** The Earth with its land filled in, for the pages where the globe is the picture itself. */
+export function solidEarth(palette: Palette & { fill: string }): Group {
+  const group = earth(palette);
+  const [w, h] = [2048, 1024];
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d');
+  if (g === null) return group;
+  g.fillStyle = palette.earth;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = palette.fill;
+  const topology = land110m as unknown as Topology<{ land: GeometryCollection }>;
+  for (const f of feature(topology, topology.objects.land).features) {
+    const polygons = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+    for (const rings of polygons) {
+      const flat = rings.map(flatRing);
+      // A ring that crosses the date line reaches past the map's edge: draw it at both sides.
+      for (const shift of [-360, 0, 360]) {
+        g.beginPath();
+        for (const ring of flat) {
+          ring.forEach(([lon, lat], i) => {
+            const [x, y] = [((lon + shift + 180) / 360) * w, ((90 - lat) / 180) * h];
+            if (i === 0) g.moveTo(x, y);
+            else g.lineTo(x, y);
+          });
+          g.closePath();
+        }
+        g.fill('evenodd');
+      }
+    }
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 8;
+  const ball = group.children[0] as Mesh<SphereGeometry, MeshBasicMaterial>;
+  ball.material.color.set('#ffffff');
+  ball.material.map = texture;
   return group;
 }
 
@@ -248,6 +314,16 @@ export class ThickPath {
     }
     this.object.geometry.instanceCount = segments;
     this.object.visible = segments > 0;
+    this.buffer.needsUpdate = true;
+  }
+
+  /** Draw separate pieces: x y z of one end, then of the other, for each. */
+  setPieces(points: readonly number[]): void {
+    const n = Math.min(Math.floor(points.length / 6), PATH_CAPACITY);
+    const a = this.buffer.array as Float32Array;
+    for (let k = 0; k < 6 * n; k++) a[k] = points[k] as number;
+    this.object.geometry.instanceCount = n;
+    this.object.visible = n > 0;
     this.buffer.needsUpdate = true;
   }
 

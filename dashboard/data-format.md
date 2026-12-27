@@ -303,7 +303,7 @@ are not exported; the page shows the detectors and their instants, `planner_know
 |---|---|---|
 | `charts.recovery_summary` | table | `docs/phase-4-data/recovery_summary.csv` |
 | `charts.percolation` | table | `docs/phase-4-data/percolation.csv` |
-| `steps` | array | One per one-step run (full: random satellites 1%, 10%, 30% with seed 0, and the attack at 30%, at T0; small: random satellites 1%, seed 0, at T1) |
+| `steps` | array | One per one-step run: random satellites 1%, 10%, 30% with seed 0, and the attack at 30%, at T0 (small: T1) |
 
 A table is `{source, columns, rows}`: the committed file's path, its header (array of string),
 and its rows (arrays in column order), each cell an integer or a number where the text is

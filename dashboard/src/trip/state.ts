@@ -1,17 +1,17 @@
-// What the "Try it" page works out besides drawing, all without the DOM: the address that
+// What the landing page works out besides drawing, all without the DOM: the address that
 // keeps a choice, the name of a point picked on the globe, whether two places make sense as a
-// pair, the run's time window, and what the headline says at the clock's time. The headline
+// pair, the run's time window, and what the sentence says at the clock's time. The sentence
 // takes every number from the engine's run (a Direction from engine/from-csv.ts) and only
 // looks up the state at a time, as the route view's readouts do.
 
-import { formatCount, formatMs, formatSpan } from '../../format';
-import { groundDistanceKm } from '../../globe/coords';
-import type { Place } from '../../data/places';
-import type { EngineManifest } from '../../engine/settings';
-import { utcSeconds } from '../../engine/run';
-import type { Direction, Drop, StrategyRun } from '../route/data';
-import { stateAt } from '../route/state';
-import { CAUSE_TITLES } from '../route/view';
+import { formatSpan } from '../format';
+import { groundDistanceKm } from '../globe/coords';
+import type { Place } from '../data/places';
+import type { EngineManifest } from '../engine/settings';
+import { utcSeconds } from '../engine/run';
+import type { Direction, Drop, StrategyRun } from '../stories/route/data';
+import { stateAt } from '../stories/route/state';
+import { CAUSE_TITLES } from '../stories/route/rules';
 
 /** A place of a run: its short name and where it is. */
 export interface TripPlace {
@@ -23,6 +23,17 @@ export interface TripPlace {
 export interface Trip {
   from: TripPlace;
   to: TripPlace;
+}
+
+/** The same two places, in the same direction. */
+export function sameTrip(a: Trip, b: Trip): boolean {
+  const same = (p: TripPlace, q: TripPlace): boolean => Math.abs(p.lat_deg - q.lat_deg) < 1e-3 && Math.abs(p.lon_deg - q.lon_deg) < 1e-3;
+  return same(a.from, b.from) && same(a.to, b.to);
+}
+
+/** The same two places, there or back. */
+export function samePair(a: Trip, b: Trip): boolean {
+  return sameTrip(a, b) || sameTrip(a, { from: b.to, to: b.from });
 }
 
 /** The longest a run on this page lasts. */
@@ -109,6 +120,13 @@ export function nearestPlace(places: readonly Place[], at: { lat_deg: number; lo
   return best;
 }
 
+/** Why a home customer's message has no way out of a place: a sentence for the visitor. */
+export function noExitText(place: string, country: string | null): string {
+  return country === null
+    ? `No town is near ${place}, so nobody can say which exit point a customer there would have.`
+    : `Starlink’s public lists show no customers in ${country}, so there is no exit point for ${place}.`;
+}
+
 export type PairProblem = { kind: 'same' } | { kind: 'close'; km: number };
 
 /** Why two places make no pair worth a route, or null. */
@@ -154,17 +172,17 @@ export function windowWords(start_utc: string, duration_s: number): string {
 }
 
 // ---------------------------------------------------------------------------------------
-// The headline.
+// The sentence: "A message from A to B" and then what is true at the clock's time.
 // ---------------------------------------------------------------------------------------
 
 export type Headline =
   /** A route at the clock's time: the rule's delay and the satellites on it. */
-  | { kind: 'route'; text: string; delay_ms: number; satellites: number }
-  /** No route at the clock's time, with the engine's cause. */
-  | { kind: 'drop'; text: string; cause: string }
+  | { kind: 'route'; step: number; delay_ms: number; satellites: number }
+  /** No route at the clock's time: how the sentence goes on, why, and the engine's cause. */
+  | { kind: 'drop'; text: string; why: string; cause: string }
   /** No route at any time of the run, with the engine's main cause. */
-  | { kind: 'never'; text: string; cause: string }
-  | { kind: 'none'; text: string };
+  | { kind: 'never'; text: string; why: string; cause: string }
+  | { kind: 'none' };
 
 function causeWords(cause: string): string {
   return CAUSE_TITLES[cause] ?? cause.replaceAll('_', ' ');
@@ -185,36 +203,24 @@ function mainCause(run: StrategyRun): { cause: string; drop: Drop | null } {
 }
 
 /**
- * What the headline says at story time `t` for one direction, under HEADLINE_RULE. `names`
+ * What the sentence says at story time `t` for one direction, under HEADLINE_RULE. `names`
  * are the two places' names; `direction.from` and `direction.to` are the numbers its drop
  * elements of kind city use for them.
  */
 export function headlineAt(direction: Direction, names: { from: string; to: string }, t: number): Headline {
   const run = direction.strategies[HEADLINE_RULE];
-  const trip = `${names.from} → ${names.to}`;
-  if (run === undefined) return { kind: 'none', text: trip };
+  if (run === undefined) return { kind: 'none' };
   if (run.summary?.ok_steps === 0) {
     const { cause, drop } = mainCause(run);
     const e = drop?.element;
     const where = e?.kind === 'city' ? (e.site === direction.from ? names.from : e.site === direction.to ? names.to : null) : null;
-    const text =
-      cause === 'no_coverage' && where !== null
-        ? `No Starlink satellite of this snapshot passes within view of ${where} during these minutes, so no message can get through.`
-        : `No connection between ${names.from} and ${names.to} at any moment of these minutes: ${causeWords(cause)}.`;
-    return { kind: 'never', text, cause };
+    const why = cause === 'no_coverage' && where !== null ? `no Starlink satellite of that day passes within view of ${where}` : causeWords(cause);
+    return { kind: 'never', text: 'can’t get through at any moment of these minutes', why: `Because ${why}.`, cause };
   }
   const state = stateAt(run, t);
   if (state.kind === 'route' && state.delay_ms !== null) {
-    const n = state.interval.route.length;
-    return {
-      kind: 'route',
-      text: `${trip}: about ${formatMs(state.delay_ms)} one way, through ${formatCount(n)} ${n === 1 ? 'satellite' : 'satellites'}`,
-      delay_ms: state.delay_ms,
-      satellites: n,
-    };
+    return { kind: 'route', step: state.step, delay_ms: state.delay_ms, satellites: state.interval.route.length };
   }
-  if (state.kind === 'drop') {
-    return { kind: 'drop', text: `${trip}: no connection at this moment, because ${causeWords(state.drop.cause)}`, cause: state.drop.cause };
-  }
-  return { kind: 'none', text: trip };
+  if (state.kind === 'drop') return { kind: 'drop', text: 'can’t get through at this moment', why: `Because ${causeWords(state.drop.cause)}.`, cause: state.drop.cause };
+  return { kind: 'none' };
 }

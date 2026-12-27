@@ -49,15 +49,17 @@ lasers are re-pointed. The program agrees with an independent model on every int
 and flood on an ideal shell. The numbers, the plots and the limits are in
 [docs/phase-4-results.md](docs/phase-4-results.md).
 
-Phase 5 (the dashboard) is implemented and published at
-<https://teodortopan.github.io/satellite-network-sim/>. `dashboard/` is a web page that replays saved engine
-runs on a globe: one failure under the three ways of reacting side by side, a route through
-two hours under four strategies, the constellation with its shells and laser patterns, and
-the network falling apart as satellites fail. The browser simulates nothing. It only moves
-satellites between positions saved every 60 s (off by 12 m at most) and formats numbers, and
-a data check compares every number the page loads with the engine's own output. What was
-built, how it is checked and its limits are in
-[docs/phase-5-results.md](docs/phase-5-results.md).
+Phases 5 to 7 (the dashboard) are at <https://teodortopan.github.io/satellite-network-sim/>.
+`dashboard/` is a web page with the network on a globe. A visitor names two places and the
+`routing` program, compiled to WebAssembly, works out in their browser which way a message goes
+between them. Five short tours explain, in plain words, why the path is what it is: up to a
+satellite, across by laser, down to a ground station and on by cable; what happens when a
+satellite breaks; why the path keeps changing; how thousands of satellites form one network; and
+what is left when many fail. Everything else on the page is a saved engine run, and a data check
+compares every number the page loads with the engine's own output. How it is built and checked is
+in [docs/phase-5-results.md](docs/phase-5-results.md) and
+[docs/phase-6-playground.md](docs/phase-6-playground.md); the design, with every word of the
+tours, in [docs/phase-7-redesign.md](docs/phase-7-redesign.md).
 
 This repository is the source of truth for the project.
 
@@ -120,7 +122,8 @@ routing --snapshot data/starlink/2026-11-18 --ground data/ground/2026-11-19 \
   --replan-s 15 --out routes.csv --drops-out drops.csv
 ```
 
-`--planner` is `start` or `whole-interval`; `--serving` chooses how a dish picks its
+`--legs-out` also writes the length and time of each part of every route (up, laser links, down,
+cables). `--planner` is `start` or `whole-interval`; `--serving` chooses how a dish picks its
 satellite in the realistic model. `routing --help` lists every option.
 
 ## License

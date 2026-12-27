@@ -1,20 +1,30 @@
 # The dashboard
 
-A web page that shows the simulator's Starlink-like network on real orbital data (Phase 5, spec
-[docs/phase-5-dashboard.md](../docs/phase-5-dashboard.md)).
+A web page that shows the simulator's Starlink-like network on real orbital data. Its design and
+every word of its tours are in
+[docs/phase-7-redesign.md](../docs/phase-7-redesign.md); the four data pages were specified in
+[docs/phase-5-dashboard.md](../docs/phase-5-dashboard.md) and the engine in the browser in
+[docs/phase-6-playground.md](../docs/phase-6-playground.md).
 
-- **The landing page, "Try it"** (`#explore`): a visitor picks any two places (by name, or by
-  clicking the globe) and the routing program, compiled to WebAssembly, works out the route
-  between them in the visitor's browser, in a Web Worker. This is the one thing computed in the
-  browser. It is vouched for by the engine check (`scripts/check-engine.ts`, part of
-  `scripts/ci.sh dashboard`), which runs the same exported WebAssembly program the same way
-  (`src/engine/run.ts`, `src/engine/from-csv.ts`) and holds it to the native routing program
-  and to the saved route story; the browser test (`e2e/explore.spec.ts`) checks that the page
-  shows exactly the routes CSV the worker returned. Until the visitor's own run is ready, the
-  saved route story's first pair plays. The address keeps the choice
+- **The landing page** (`#explore`): a globe and one sentence, "From [London] to [New York] takes
+  23 ms through 5 satellites". A visitor changes either place (by name, or by clicking the globe)
+  and the routing program, compiled to WebAssembly, works out the route in the visitor's browser,
+  in a Web Worker; its first minutes show while the rest is worked out. This is the one thing
+  computed in the browser. It is vouched for by the engine check (`scripts/check-engine.ts`, part
+  of `scripts/ci.sh dashboard`), which runs the same exported WebAssembly program the same way
+  (`src/engine/run.ts`, `src/engine/from-csv.ts`) and holds it to the native routing program and
+  to the saved runs; the browser test (`e2e/home.spec.ts`) checks that the page shows exactly what
+  the worker returned. Until then a saved run plays. The address keeps the choice
   (`#explore?from=Lagos,6.4452,3.3896&to=...`), so a run can be shared.
-- **The saved runs**: the page loads files the engine wrote, moves satellites between saved
-  positions (spec 4.3) and formats numbers; nothing of them is simulated in the browser.
+- **Five tours** (`#why`, `#broken-satellite`, `#changing-path`, `#one-network`,
+  `#many-failures`): six or seven steps each, a question and a few sentences per step, the picture
+  on the same globe. Words with a dotted line open their meaning. "Show me the data" opens the
+  numbers, the settings and what is assumed.
+- **Four data pages** (`#failure`, `#route`, `#constellation`, `#resilience`): the full charts
+  and tables behind the last four tours.
+
+Of the saved runs nothing is simulated in the browser: the page loads files the engine wrote,
+moves satellites between saved positions (spec 4.3 of Phase 5) and formats numbers.
 
 Vite, strict TypeScript, three.js for the globe, uPlot for the charts, no UI framework.
 
@@ -25,7 +35,7 @@ The page reads `public/data/`, which is built, not committed:
 ```sh
 # From the repository root, inside the CI image (the engine must be built):
 python3 python/export_dashboard.py --small   # seven minutes, for tests (about 30 s)
-python3 python/export_dashboard.py           # two hours, for the real site (about 5 min)
+python3 python/export_dashboard.py           # two hours, for the real site (about 2 min on 4 cores)
 python3 python/check_dashboard_data.py       # compares every exported number with the engine
 ```
 
@@ -55,10 +65,11 @@ npm run e2e         # browser test (Playwright, headless Chromium) against dist/
 the same export in `results/dashboard/<mode>/` (or set `SATSIM_RESULTS` to their directory). It
 stops at once with a message if `dist/data/manifest.json` is missing. With
 `SATSIM_SCREENSHOTS=1` it also writes the report's screenshots to `docs/img/phase-5/` (one wide
-shot per story, and the failure story on a phone). There is one spec file per story in `e2e/`;
-what they share (reading the engine's files, opening a story, moving the clock, counting a
-globe's grey levels, checking that no pixel has a hue, comparing a shown number with the engine's) is in `e2e/helpers.ts`. Chromium
-comes from `PLAYWRIGHT_BROWSERS_PATH` (`/opt/pw-browsers` in the CI image); the version of
+shot per story, and the failure story on a phone). In `e2e/` there is one
+file per data page, `home.spec.ts` for the landing page, `tours.spec.ts` for the numbers of the
+tours, `plain.spec.ts` for whether a newcomer can read and walk the page, `greyscale.spec.ts` for
+the colours and `idle.spec.ts` for drawing nothing while nothing changes. What they share is in
+`e2e/helpers.ts`. Chromium comes from `PLAYWRIGHT_BROWSERS_PATH` (`/opt/pw-browsers` in the CI image); the version of
 `@playwright/test` is pinned to match it.
 
 `.npmrc` sets `legacy-peer-deps`: npm 10 fails with "Cannot read properties of null (reading
@@ -69,14 +80,19 @@ listed in `package.json`.
 
 | Path | What |
 |---|---|
-| `main.ts` | Loads the manifest and the shared files, builds the story menu, mounts a story |
+| `main.ts` | Loads the manifest and the shared files, and shows what the address asks for: the landing page, a tour or a data page |
+| `show.ts`, `show.css` | The screen the landing page and the tours share: one globe beside one card of words |
+| `home/` | The landing page: the sentence with its two places, the parts of the trip, progress and problems (`home.ts`), its data drawer (`data.ts`) |
+| `trip/` | The trip on screen and where it comes from: saved, or worked out by the engine for a dish at both ends and for a home customer (`journey.ts`), the parts of a path at a second (`path.ts`), the address, picked points and the sentence (`state.ts`) |
+| `tour/` | What a tour is (`step.ts`), the player with its steps, clock and keyboard (`player.ts`), the marks tours share (`draw.ts`) |
+| `tours/` | The five tours: each has its words, which take only numbers and are tested without a page, and what each step draws |
+| `scene/` | The globe of the landing page and the tours: satellites, laser links, paths, dots that travel along them, crosses, place names (`scene.ts`, `along.ts`) |
 | `data/` | The checks (`check.ts`), the loader with the size check (`loader.ts`), `manifest.ts`, the shared files (`common.ts`) |
 | `clock/` | The clock's logic (`clock.ts`, no DOM) and its controls (`clock-view.ts`) |
-| `globe/` | Interpolation (`interpolation.ts`), ECEF and latitude/longitude to the scene and back, for a click (`coords.ts`), the renderer and views (`globe-view.ts`), what is drawn (`layers.ts`), the shared satellite positions and links (`satellite-field.ts`), sites and routes in the scene (`paths.ts`), one globe in one element (`stage.ts`) |
+| `globe/` | Interpolation (`interpolation.ts`), ECEF and latitude/longitude to the scene and back, for a click (`coords.ts`), the renderer and views (`globe-view.ts`), what is drawn (`layers.ts`), the shared satellite positions and links (`satellite-field.ts`), sites and routes in the scene (`paths.ts`), where the camera looks (`look.ts`), one globe in one element (`stage.ts`) |
 | `charts/` | What every uPlot chart shares: the axis look, a chart that follows its element's width, line charts with a legend that reads the values under the cursor |
-| `ui/` | Shared controls: one-of-several buttons, switches, drop-down lists, the frame loop |
-| `stories/` | `story.ts` (the interface), `index.ts` (the registered stories), one folder per story |
-| `stories/explore/` | "Try it", the landing page: two place boxes, the run in the browser, the headline (`state.ts`: the address, picked points, the headline from the engine's output) |
+| `ui/` | Shared controls: one-of-several buttons, switches, drop-down lists, the frame loop (`controls.ts`), the words with a meaning (`definitions.ts`), the data drawer, the bar of a trip's parts |
+| `stories/` | The data pages: `story.ts` (the interface), `index.ts` (the registered ones), one folder each |
 | `engine/` | The routing program in WebAssembly: one run (`run.ts`), its output to the route story's types (`from-csv.ts`), the manifest's `engine` block (`settings.ts`), the Web Worker that runs it (`worker.ts`, `protocol.ts`) and the page's side, which downloads and compiles once and runs one request at a time (`client.ts`) |
 | `data/places.ts` | `places.json`, the places a visitor can search |
 | `ui/place-search.ts` | The place box: a combobox with suggestions (name prefix, then word start, then anywhere; accents and case ignored; larger places first) |
@@ -89,15 +105,17 @@ listed in `package.json`.
 
 Each story folder has `data.ts` (its file, read and checked), `state.ts` (what is shown at a time
 or for a menu choice: lookups only), their unit tests on a hand-made `fixture.ts`, and
-`index.ts` (the view). The page is black, white and greys only (`e2e/greyscale.spec.ts` checks
-that no pixel has a hue). Each routing strategy, laser pattern, kind of failure, reaction mode
+`index.ts` (the view). The data pages are black, white and greys only; the landing page and the
+tours have one accent colour besides, for what the words are about (`ACCENT` in `theme.ts`;
+`e2e/greyscale.spec.ts` checks every pixel's hue). Each routing strategy, laser pattern, kind of failure, reaction mode
 and shell has one style in `theme.ts` (a grey, a line width and dash pattern, a dot shape), used
 alike on the globe, in the charts and in the swatch beside its name; a dropped route is dotted
 and dimmer, a failed element is a cross, a satellite with the news a ring. The clock bar sits in
 the page flow right below the globes, never over them.
 
 A story implements `Story` in `stories/story.ts` and is added to `STORIES` in
-`stories/index.ts`; only registered stories appear in the menu.
+`stories/index.ts`. A tour is added to `TOURS` in `tours/index.ts`, which also says which data
+page belongs to it.
 
 The three lanes of the failure story are three views of one WebGL renderer: one canvas behind
 the lanes, each lane's globe drawn into its own viewport with the scissor test. One WebGL
@@ -114,7 +132,8 @@ with the data check's own interpolation; the unit test holds the page's interpol
   Mike Bostock), bundled into the page.
 - Place names: [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) 1:10m
   populated places (v5.1.2), public domain, exported as `places.json`.
-- three.js (MIT), uPlot (MIT) and topojson-client (ISC) are bundled into the page.
+- three.js (MIT), uPlot (MIT) and topojson-client (ISC) are bundled into the page, and the
+  typeface B612 (SIL Open Font License 1.1) through `@fontsource/b612`.
 
-The page loads nothing from other sites: no fonts, scripts, trackers or cookies. The engine's
+The page loads nothing from other sites and has no trackers or cookies. The engine's
 program is loaded from the page's own data directory and imported from a `blob:` URL.

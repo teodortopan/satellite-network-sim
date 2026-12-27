@@ -8,6 +8,7 @@ export const SATELLITES: Satellites = {
   name: ['A', 'B', 'C', 'D', 'E'],
   shell: [0, 0, 0, 1, 1],
   plane: [0, 0, 1, 0, 0],
+  indexInPlane: [0, 1, 0, 0, 1],
 };
 
 const shell = (name: string, planes: number): Record<string, unknown> => ({

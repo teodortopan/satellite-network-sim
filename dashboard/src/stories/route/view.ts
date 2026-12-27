@@ -1,29 +1,27 @@
 // One route between two places, replayed on a globe: the line each strategy (rule for choosing
 // a route) holds at the clock's time, what broke when there is no connection, a readout per
-// rule, the clock, the delay charts and the summary table. Used by the saved route story and
-// by any page that shows a run between two points given by coordinate.
+// rule, the clock, the delay charts and the summary table.
 //
 // The view keeps one WebGL stage for its whole life; show() swaps in another run (another
-// direction, another pair, or a run computed in the page) without creating a new one.
+// direction or pair) without creating a new one.
 
 import { BufferAttribute, DynamicDrawUsage, type Points } from 'three';
 import { Clock } from '../../clock/clock';
 import { ClockView } from '../../clock/clock-view';
 import { gateByPositions } from '../../clock/position-gate';
 import type { CommonData, Links } from '../../data/common';
-import { formatCount, formatMs, formatSeconds } from '../../format';
 import { dotGeometry, dots, shapeArray, type ThickPath } from '../../globe/layers';
 import { PathPlacer, pointScenePosition, routeNodes, siteScenePositions } from '../../globe/paths';
 import { SatelliteField } from '../../globe/satellite-field';
 import { rgbArray, Stage } from '../../globe/stage';
-import { dot, droppedColor, DOTTED, line, MARKS, STRATEGY_STYLES, strategyStyle, THEME, type DotMark, type Mark } from '../../theme';
+import { dot, droppedColor, DOTTED, line, MARKS, STRATEGY_STYLES, strategyStyle, THEME } from '../../theme';
 import { frameLoop, toggle } from '../../ui/controls';
 import { legendList } from '../../ui/intro';
-import { setSwatch } from '../../ui/marks';
-import { SteadyHeights } from '../../ui/steady';
 import { DelayCharts } from './chart';
 import type { Direction, DropElement, StrategyRun } from './data';
-import { stateAt, type RouteState } from './state';
+import { Readouts } from './readouts';
+import { STRATEGY_TITLES, strategySwatch, strategyTitle } from './rules';
+import { stateAt } from './state';
 import { summaryTable } from './table';
 
 const START_SPEED = 30;
@@ -32,43 +30,6 @@ const SAT_SIZE = 2;
 /** At most this many crosses for what broke (two per rule: a laser link has two ends). */
 const CAUSE_CAPACITY = 16;
 const LINK_OPACITY = 0.08;
-/** A click on the globe moves less than this between press and release, and is this short. */
-const PICK_MOVE_PX = 6;
-const PICK_MS = 700;
-/** A place chosen for the next run, before it is shown. */
-export const PICKED: DotMark = { color: THEME.chalk, shape: 'ring' };
-
-/** Each rule's name, in plain words. */
-export const STRATEGY_TITLES: Record<string, string> = {
-  'lowest-delay': 'Always the fastest',
-  'keep-until-broken': 'Keep until it breaks',
-  'longest-lived': 'Stay with long-lasting satellites',
-  'threshold:2ms': 'Switch only if 2 ms faster',
-};
-
-/** What each rule does, in one plain clause. */
-export const STRATEGY_NOTES: Record<string, string> = {
-  'lowest-delay': 'switches to the fastest path every time routes are checked',
-  'keep-until-broken': 'keeps its path until a piece of it breaks',
-  'longest-lived': 'picks the satellites above the two places that will stay in view the longest',
-  'threshold:2ms': 'switches only to a path that is faster by more than 2 ms',
-};
-
-/** Why there is no connection, in plain words (the engine's cause names are the keys). */
-export const CAUSE_TITLES: Record<string, string> = {
-  ground_link_lost: 'the link between a place and its satellite was lost',
-  serving_left_view: 'the satellite above a place moved out of view',
-  laser_link_down: 'a laser link on the way broke',
-  no_path: 'no chain of satellites joins the two places',
-  no_coverage: 'no satellite is in view',
-  no_gateway: 'no ground station is in reach',
-  no_service: 'no service',
-};
-
-export function strategyTitle(s: string): string {
-  return STRATEGY_TITLES[s] ?? s;
-}
-
 /** A place given by coordinate: the end of a route. */
 export interface Endpoint {
   name: string;
@@ -102,18 +63,6 @@ export interface RouteRun {
 export interface ShowOptions {
   /** The rules to show, in this order; default: all of the run's. Each must be in the run. */
   strategies?: readonly string[];
-  /** Start the clock playing (default: paused). */
-  play?: boolean;
-  /** The run is still being worked out: known up to this many seconds (extend() brings more). */
-  knownUntil_s?: number;
-  /** The laser links to draw from now on (another pattern); default: keep the ones drawn. */
-  links?: Links;
-}
-
-/** A rule's swatch: its line on the globe, narrowed to fit beside a name. */
-export function strategySwatch(s: string): Mark {
-  const style = strategyStyle(s);
-  return line({ ...style, width: style.globeWidth * 0.6 });
 }
 
 interface Shown {
@@ -133,8 +82,7 @@ export class RouteView {
   /** The bar of controls; put the page's own controls (a pair menu, a direction) in here. */
   readonly controls: HTMLElement;
   private readonly toggles: HTMLElement;
-  private readonly steady = new SteadyHeights();
-  private readonly readoutList: HTMLElement;
+  private readonly readouts: Readouts;
   private readonly stage: Stage;
   private readonly field: SatelliteField;
   private readonly placer: PathPlacer;
@@ -142,9 +90,6 @@ export class RouteView {
   private readonly causePosition: BufferAttribute;
   private readonly causeDots: Points;
   private endDots: Points | null = null;
-  private pickedDots: Points | null = null;
-  private readonly legend: HTMLUListElement;
-  private readouts = new Map<string, HTMLElement>();
   private shownSet = new Set<string>();
   private current: Shown | null = null;
   private drawn_t = Number.NaN;
@@ -156,8 +101,6 @@ export class RouteView {
     host: HTMLElement,
     private readonly data: CommonData,
     links: Links,
-    /** The most laser links any later `links` option will have (default: these). */
-    linkCapacity = links.pairs.length,
   ) {
     this.element = document.createElement('div');
     this.element.className = 'route-view';
@@ -177,7 +120,6 @@ export class RouteView {
         <div class="stage-globe" role="img" aria-label="A globe with the satellites and the route of each rule"></div>
         <aside class="stage-side">
           <h2>Right now</h2>
-          <ul class="readouts"></ul>
           <div class="legend-host"></div>
         </aside>
       </div>
@@ -199,18 +141,20 @@ export class RouteView {
     const el = (selector: string): HTMLElement => this.element.querySelector(selector) as HTMLElement;
     this.controls = el('.page-controls');
     this.toggles = el('.toggles');
-    this.readoutList = el('.readouts');
-    this.legend = legendList([
+    this.readouts = new Readouts(data);
+    el('.stage-side h2').after(this.readouts.element);
+    el('.legend-host').append(
+      legendList([
         [dot(MARKS.city), 'The two places'],
         [dot({ color: MARKS.satellite.color, shape: 'disc' }), 'A satellite'],
         [line({ color: THEME.links, width: 1, dash: [] }, 0.6), 'Laser links between satellites'],
         [line({ color: droppedColor(THEME.chalk), width: 3, dash: DOTTED }), 'No connection: the last route, dotted'],
         [dot(MARKS.cause), 'What broke'],
-      ]);
-    el('.legend-host').append(this.legend);
+      ]),
+    );
 
     this.stage = new Stage(el('.stage-globe'));
-    this.field = new SatelliteField(data, links.pairs, linkCapacity);
+    this.field = new SatelliteField(data, links.pairs);
     this.placer = new PathPlacer(this.field, siteScenePositions(data));
     // The satellites and their laser links, which one switch hides: thousands of dots make a
     // place hard to find and to click. The routes, the two places and what broke stay.
@@ -251,16 +195,6 @@ export class RouteView {
     this.stop = frameLoop((real_s) => this.frame(real_s));
   }
 
-  /** The clock of the shown run (null before the first show()). */
-  get clock(): Clock | null {
-    return this.current?.clock ?? null;
-  }
-
-  /** The run shown now. */
-  get run(): RouteRun | null {
-    return this.current?.run ?? null;
-  }
-
   /** Show one direction of a run: a new clock at 0, its charts, table, readouts and lines. */
   show(run: RouteRun, options: ShowOptions = {}): void {
     if (run.settings.step_s !== 1) throw new RangeError(`a run of ${run.settings.step_s} s steps; this view reads 1 s steps`);
@@ -269,7 +203,6 @@ export class RouteView {
       if (run.direction.strategies[s] === undefined) throw new RangeError(`the run has no rule ${s}`);
     }
     if (strategies.length === 0) throw new RangeError('no rule to show');
-    if (options.links !== undefined) this.field.setLinks(options.links.pairs);
 
     this.current?.charts.dispose();
     this.current?.clockView.dispose();
@@ -281,18 +214,15 @@ export class RouteView {
 
     this.shownSet = new Set(strategies);
     this.buildToggles(strategies);
-    this.buildReadouts(strategies);
-    this.steady.clear();
-    this.holdReadouts(run, strategies);
+    this.readouts.build(run, strategies);
 
     const clock = new Clock({ duration_s: run.settings.duration_s, speed: START_SPEED });
-    clock.knownUntil = options.knownUntil_s ?? Number.POSITIVE_INFINITY;
     const clockView = new ClockView(clock, { marks: [], spans: [], holdLabel: '' });
     (this.element.querySelector('.clock-dock') as HTMLElement).append(clockView.element);
     const charts = new DelayCharts(strategies, run.direction, run.settings.duration_s, STRATEGY_TITLES, (t) => clock.seek(t));
     charts.setShown(this.shownSet);
     (this.element.querySelector('.chart-host') as HTMLElement).replaceChildren(charts.element);
-    this.showTable(run, strategies);
+    (this.element.querySelector('.table-host') as HTMLElement).replaceChildren(summaryTable(strategies, STRATEGY_TITLES, run.direction));
     this.current = { run, strategies, from, to, charts, clock, clockView };
 
     if (this.endDots !== null) {
@@ -310,23 +240,6 @@ export class RouteView {
 
     this.onLine.clear();
     this.drawn_t = Number.NaN;
-    if (options.play === true) clock.play();
-  }
-
-  /**
-   * The shown run, known further: up to `knownUntil_s`, or whole (undefined). The clock, the
-   * switches and the camera stay as they are.
-   */
-  extend(direction: Direction, knownUntil_s?: number): void {
-    const c = this.current;
-    if (c === null) return;
-    if (direction.from !== c.run.direction.from || direction.to !== c.run.direction.to) throw new RangeError('another run');
-    c.run = { ...c.run, direction };
-    c.clock.knownUntil = knownUntil_s ?? Number.POSITIVE_INFINITY;
-    this.holdReadouts(c.run, c.strategies);
-    c.charts.update(direction);
-    this.showTable(c.run, c.strategies);
-    this.drawn_t = Number.NaN;
   }
 
   /** Turn the globe to look at two places (from above the middle of them). */
@@ -337,75 +250,9 @@ export class RouteView {
     this.stage.globe.lookFrom(Math.hypot(...mid) < 1e-6 ? pa : mid, CAMERA_DISTANCE);
   }
 
-  /** Mark places chosen for the next run (rings, beside the shown run's two places). */
-  markPicked(places: readonly Endpoint[]): void {
-    if (this.pickedDots !== null) {
-      this.stage.scene.remove(this.pickedDots);
-      this.pickedDots.geometry.dispose();
-      this.pickedDots = null;
-      this.stage.invalidate();
-    }
-    if (places.length === 0) return;
-    this.pickedDots = this.stage.fixedDots(
-      places.flatMap((p) => pointScenePosition(p)),
-      places.map(() => PICKED.color),
-      places.map(() => 20),
-      places.map(() => PICKED.shape),
-    );
-    this.stage.add(this.pickedDots);
-  }
-
-  /** Another line of the legend beside the globe. */
-  addLegendItem(mark: Mark, text: string): void {
-    const [li] = legendList([[mark, text]]).children;
-    if (li !== undefined) this.legend.append(li);
-  }
-
-  /**
-   * Calls `onPick` with the latitude and longitude of a click or tap on the Earth: a press and
-   * release less than PICK_MOVE_PX apart and PICK_MS long, so a drag that turns the globe is
-   * not a click. Returns the function that stops listening.
-   */
-  onPick(onPick: (at: { lat_deg: number; lon_deg: number }) => void): () => void {
-    const globe = this.stage.element;
-    let down: { id: number; x: number; y: number; at: number } | null = null;
-    const press = (e: PointerEvent): void => {
-      down = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() } : null;
-    };
-    const release = (e: PointerEvent): void => {
-      const d = down;
-      down = null;
-      if (d === null || d.id !== e.pointerId) return;
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > PICK_MOVE_PX || performance.now() - d.at > PICK_MS) return;
-      const at = this.stage.pick(e.clientX, e.clientY);
-      if (at !== null) onPick(at);
-    };
-    const cancel = (): void => {
-      down = null;
-    };
-    globe.addEventListener('pointerdown', press);
-    globe.addEventListener('pointerup', release);
-    globe.addEventListener('pointercancel', cancel);
-    return () => {
-      globe.removeEventListener('pointerdown', press);
-      globe.removeEventListener('pointerup', release);
-      globe.removeEventListener('pointercancel', cancel);
-    };
-  }
-
-  /** Move the clock back to the run's start; play it unless `play` is false. */
-  restart(play = true): void {
-    const c = this.current;
-    if (c === null) return;
-    c.clock.seek(0);
-    if (play) c.clock.play();
-    else c.clock.pause();
-    c.clockView.update();
-  }
-
   dispose(): void {
     this.stop();
-    this.steady.dispose();
+    this.readouts.dispose();
     this.current?.charts.dispose();
     this.current?.clockView.dispose();
     this.current = null;
@@ -436,55 +283,13 @@ export class RouteView {
     );
   }
 
-  /** Every text a readout will show in this run, so that its height never changes (ui/steady.ts). */
-  private holdReadouts(run: RouteRun, strategies: readonly string[]): void {
-    for (const s of strategies) {
-      const lane = run.direction.strategies[s] as StrategyRun;
-      const texts = new Set<string>();
-      for (let step = 0; step < lane.delay_ms.length; step++) {
-        texts.add(stateText(stateAt(lane, step), (e) => this.elementName({ run }, e)));
-      }
-      this.steady.hold((this.readouts.get(s) as HTMLElement).querySelector('.readout-state') as HTMLElement, texts);
-    }
-  }
-
-  /** The engine's summary, or that it comes when the whole run is worked out. */
-  private showTable(run: RouteRun, strategies: readonly string[]): void {
-    const host = this.element.querySelector('.table-host') as HTMLElement;
-    if (strategies.every((s) => run.direction.strategies[s]?.summary !== null)) {
-      host.replaceChildren(summaryTable(strategies, STRATEGY_TITLES, run.direction));
-      return;
-    }
-    const note = document.createElement('p');
-    note.className = 'panel-note table-pending';
-    note.textContent = 'These numbers come when the whole run is worked out.';
-    host.replaceChildren(note);
-  }
-
-  private buildReadouts(strategies: readonly string[]): void {
-    this.readouts = new Map();
-    this.readoutList.replaceChildren(
-      ...strategies.map((s) => {
-        const li = document.createElement('li');
-        li.dataset.strategy = s;
-        li.innerHTML = '<span class="readout-name"></span><span class="readout-state"></span>';
-        const name = li.querySelector('.readout-name') as HTMLElement;
-        name.textContent = strategyTitle(s);
-        setSwatch(name, strategySwatch(s));
-        this.readouts.set(s, li);
-        return li;
-      }),
-    );
-  }
-
   private frame(real_s: number): void {
     const c = this.current;
     if (c !== null) {
       const loading = gateByPositions(c.clock, this.data.positions, c.run.run_start_s);
-      const notice = loading ?? (c.clock.playing && c.clock.t >= c.clock.knownUntil ? 'working out the next minutes…' : null);
       c.clock.tick(real_s);
       if (c.clock.t !== this.drawn_t && this.draw(c, c.clock.t)) this.drawn_t = c.clock.t;
-      c.clockView.update(notice);
+      c.clockView.update(loading);
     }
     this.stage.render();
     if (!Number.isNaN(this.drawn_t)) document.body.dataset.ready = 'true';
@@ -506,7 +311,7 @@ export class RouteView {
       const path = this.lineOf(s);
       const on = this.shownSet.has(s);
       path.object.visible = on;
-      showReadout(this.readouts.get(s) as HTMLElement, state, on, this.data.satellites.norad, (e) => this.elementName(c, e));
+      this.readouts.show(run, s, state, on);
       if (!on || state.kind === 'none') {
         path.set([]);
         continue;
@@ -559,55 +364,4 @@ export class RouteView {
     } else out = [e.site < p.siteCount ? p.site(e.site) : null];
     return out.filter((q): q is number[] => q !== null);
   }
-
-  private elementName(c: { run: RouteRun }, e: DropElement | null): string {
-    if (e === null) return '';
-    const sat = (i: number): string => this.data.satellites.name[i] ?? `satellite ${i}`;
-    switch (e.kind) {
-      case 'satellite':
-        return sat(e.sat);
-      case 'link':
-        return `the laser link between ${sat(e.a)} and ${sat(e.b)}`;
-      case 'city':
-        return e.site === c.run.direction.from ? c.run.from.name : e.site === c.run.direction.to ? c.run.to.name : '';
-      case 'gateway':
-        return `ground station ${this.data.sites[e.site]?.name ?? ''}`.trim();
-    }
-  }
-}
-
-/** What a rule's readout says about its state, in plain words. */
-export function stateText(state: RouteState, name: (e: DropElement | null) => string): string {
-  if (state.kind === 'route') {
-    const hops = state.interval.route.length;
-    return `${formatMs(state.delay_ms)} one way, through ${formatCount(hops)} ${hops === 1 ? 'satellite' : 'satellites'}`;
-  }
-  if (state.kind === 'drop') {
-    const what = name(state.drop.element);
-    const why = CAUSE_TITLES[state.drop.cause] ?? state.drop.cause.replaceAll('_', ' ');
-    return (
-      `No connection for ${formatSeconds(state.drop.length_s)} (from ${formatSeconds(state.drop.start_s)}): ` +
-      `${why}${what === '' ? '' : ` (${what})`}`
-    );
-  }
-  return 'No route';
-}
-
-/** The readout of one rule, and what the browser test reads: the state, the route as
- * catalogue numbers (as the routes CSV writes it) and the cause of a break. */
-function showReadout(
-  li: HTMLElement,
-  state: RouteState,
-  on: boolean,
-  norad: readonly number[],
-  name: (e: DropElement | null) => string,
-): void {
-  li.dataset.on = String(on);
-  li.dataset.state = state.kind;
-  li.dataset.step = state.step === null ? '' : String(state.step);
-  li.dataset.route = state.kind === 'route' ? state.interval.route.map((s) => norad[s]).join(' ') : '';
-  li.dataset.delayMs = state.kind === 'route' && state.delay_ms !== null ? String(state.delay_ms) : '';
-  if (state.kind === 'drop') li.dataset.cause = state.drop.cause;
-  else delete li.dataset.cause;
-  (li.querySelector('.readout-state') as HTMLElement).textContent = stateText(state, name);
 }

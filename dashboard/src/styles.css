@@ -1,10 +1,10 @@
 /* The page's look: black, white and greys only. The greys come from src/theme.ts (applyTheme
    sets the custom properties); series are told apart by the swatches TS builds (ui/marks.ts).
-   No web fonts: a serif from the visitor's system for reading, its sans for controls. */
+   One typeface, B612, drawn for cockpit displays and served with the page. */
 
 :root {
-  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'URW Palladio L', P052, Georgia, serif;
-  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --serif: 'B612', Verdana, sans-serif;
+  --sans: 'B612', Verdana, sans-serif;
   --step--1: 0.8125rem;
   --step-0: 1rem;
   --step-1: 1.1875rem;
@@ -59,97 +59,38 @@ a {
   white-space: nowrap;
 }
 
-/* Masthead and story menu */
+/* The top of every page: the name, and the way on. */
 
 .masthead {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 32px;
-  padding: 16px var(--gutter) 0;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 12px var(--gutter);
 }
 
 .mark {
-  font: 600 var(--step--1) / 1.2 var(--sans);
-  letter-spacing: 0.01em;
-  color: var(--dim);
+  font-weight: 700;
 }
 
-.story-menu {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 28px;
+.masthead a {
+  display: inline-block;
+  padding: 10px 0;
+  text-underline-offset: 5px;
+  text-decoration-color: #777777;
 }
 
-.menu-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4px 22px;
+.masthead a:hover {
+  text-decoration-color: currentcolor;
 }
 
-.menu-label {
-  font: 600 var(--step--1) / 1.2 var(--sans);
-  color: var(--dim);
-  opacity: 0.7;
-}
-
-.story-menu a {
-  display: grid;
-  gap: 2px;
-  max-width: 15rem;
-  font-size: var(--step--1);
-  line-height: 1.2;
+.mark a {
   text-decoration: none;
-  color: var(--dim);
 }
 
-.menu-title {
-  padding-bottom: 2px;
-  border-bottom: 1px solid transparent;
-  justify-self: start;
-}
-
-.menu-summary {
-  display: none;
-  font-size: 0.75rem;
-  line-height: 1.3;
-  opacity: 0.8;
-}
-
-.story-menu a:hover .menu-title {
-  color: var(--chalk);
-}
-
-.story-menu a[aria-current='page'] {
-  color: var(--chalk);
-}
-
-.story-menu a[aria-current='page'] .menu-title {
-  border-bottom-color: var(--chalk);
-}
-
-/* A story computed from the visitor's own choice: the main entry, drawn as a button. */
-.menu-primary a .menu-title {
-  padding: 7px 14px;
-  border: 1px solid var(--chalk);
-  border-radius: 999px;
-  color: var(--chalk);
-  font-weight: 600;
-}
-
-.menu-primary a[aria-current='page'] .menu-title {
-  background: var(--chalk);
-  color: var(--night);
-}
-
-/* The one-line summaries under the titles, on screens wide enough to hold them on one row
-   (elsewhere each title's tooltip holds it). */
-@media (min-width: 1800px) {
-  .menu-saved .menu-summary {
-    display: block;
-  }
+.way {
+  display: flex;
+  gap: 24px;
 }
 
 .status {
@@ -264,9 +205,6 @@ a {
   display: block;
 }
 
-.k-mark .swatch {
-  margin: 0 4px 0 2px;
-}
 
 /* Menus and switches */
 
@@ -761,14 +699,6 @@ a {
   font-family: var(--sans);
 }
 
-.colophon {
-  padding: 28px var(--gutter) 40px;
-  display: grid;
-  gap: 8px;
-  max-width: 80ch;
-  font-size: var(--step--1);
-  color: var(--dim);
-}
 
 /* The other stories: a bar of controls, one globe with a side panel, charts below. */
 
@@ -1116,10 +1046,6 @@ a {
     height: min(92vw, 460px);
   }
 
-  .story-menu a {
-    max-width: none;
-  }
-
   .stage-side {
     border-left: 0;
     border-top: 1px solid var(--rule);
@@ -1148,72 +1074,7 @@ a {
   border-bottom: 0;
 }
 
-/* "Try it": two place boxes, the button, examples, the status line and the headline. */
-
-.trip {
-  display: grid;
-  gap: 8px;
-  margin: 4px 0 2px;
-}
-
-.trip-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 8px 10px;
-}
-
-.trip-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 18px;
-}
-
-.trip-actions > .trip-examples,
-.trip-actions > .trip-status {
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-
-.place-box {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.place-label {
-  font: 600 var(--step--1) / 1.2 var(--sans);
-  color: var(--dim);
-}
-
-.place-box[data-active='true'] .place-label {
-  color: var(--chalk);
-}
-
-.place-field {
-  position: relative;
-}
-
-.place-input {
-  width: 100%;
-  font: 500 var(--step-0) / 1.2 var(--sans);
-  color: var(--chalk);
-  background: var(--panel);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  padding: 11px 12px;
-}
-
-.place-input::placeholder {
-  color: var(--dim);
-  opacity: 0.8;
-}
-
-.place-box[data-active='true'] .place-input {
-  border-color: var(--chalk);
-  box-shadow: inset 0 0 0 1px var(--chalk);
-}
+/* The list of places under a name that is being typed. */
 
 .place-suggestions {
   position: absolute;
@@ -1250,151 +1111,10 @@ a {
   cursor: default;
 }
 
-.trip-swap {
-  font: 400 var(--step-1) / 1 var(--sans);
-  color: var(--chalk);
-  background: transparent;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  width: 42px;
-  height: 42px;
-  cursor: pointer;
-}
 
-.trip-go {
-  font: 700 var(--step-0) / 1 var(--sans);
-  color: var(--night);
-  background: var(--chalk);
-  border: 0;
-  border-radius: 6px;
-  padding: 13px 20px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.trip-go[data-running='true'] {
-  color: var(--chalk);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--chalk);
-}
-
-.trip-go:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.trip-examples {
-  min-height: 30px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  font-size: var(--step--1);
-  color: var(--dim);
-}
-
-.trip-example {
-  font: 500 var(--step--1) / 1 var(--sans);
-  color: var(--chalk);
-  background: transparent;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  padding: 7px 12px;
-  cursor: pointer;
-}
-
-.trip-example:hover,
-.trip-swap:hover {
-  border-color: var(--chalk);
-}
-
-.explore .intro {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-}
-
-.intro-lead {
-  display: grid;
-  gap: 10px;
-  max-width: 62ch;
-}
-
-.trip-status {
-  display: grid;
-  gap: 6px;
-  font-size: var(--step--1);
-}
-
-.trip-status[hidden],
-.trip-examples[hidden] {
-  display: none;
-}
-
-.trip-status[data-kind='error'],
-.trip-status[data-kind='notice'] {
-  padding: 8px 12px;
-  border-left: 3px solid var(--chalk);
-  background: var(--panel);
-}
-
-.trip-progress {
-  height: 6px;
-  background: var(--rule);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.trip-bar {
-  height: 100%;
-  width: 0;
-  background: var(--chalk);
-  transition: width 0.2s linear;
-}
-
-.trip-retry {
-  justify-self: start;
-  font: 600 var(--step--1) / 1 var(--sans);
-  color: var(--night);
-  background: var(--chalk);
-  border: 0;
-  border-radius: 6px;
-  padding: 9px 14px;
-  cursor: pointer;
-}
-
-.trip-result {
-  display: grid;
-  gap: 2px;
-  padding: 0 var(--gutter) 12px;
-}
-
-.headline {
-  font: 400 var(--step-2) / 1.2 var(--serif);
-  color: var(--chalk);
-}
-
-.run-note {
-  font-size: var(--step--1);
-  color: var(--dim);
-}
-
-.explore .stage-globe {
-  height: clamp(300px, 42vh, 680px);
-}
-
-/* The side panel scrolls beside the globe rather than make the row taller than the globe, so
-   Play stays right under it. */
-.explore .stage {
-  grid-template-rows: auto;
-  align-items: start;
-}
-
-.explore .stage-side {
-  max-height: clamp(300px, 42vh, 680px);
-  overflow-y: auto;
-}
-
-/* The same in the saved route story: each readout keeps room for its longest text (ui/steady.ts),
-   which would otherwise make the row taller than the globe and push Play off the first screen. */
+/* The side panel scrolls beside the globe rather than make the row taller than the globe:
+   each readout keeps room for its longest text (ui/steady.ts), which would push Play off the
+   first screen. */
 .route .stage {
   grid-template-rows: auto;
   align-items: start;
@@ -1405,58 +1125,8 @@ a {
   overflow-y: auto;
 }
 
-.pick-hint {
-  position: absolute;
-  top: 10px;
-  left: 12px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--dim);
-  font-size: var(--step--1);
-  pointer-events: none;
-}
-
 @media (max-width: 860px) {
-  .explore .intro {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .trip-fields {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .trip-fields > .place-box:first-child {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .trip-swap {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    align-self: center;
-    margin-top: 20px;
-  }
-
-  .trip-fields > .place-box:nth-child(3) {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .trip-go {
-    flex: 1 1 100%;
-  }
-
-  .explore .stage-side,
   .route .stage-side {
     max-height: none;
-  }
-
-  .headline {
-    font-size: var(--step-1);
-  }
-
-  .explore .stage-globe {
-    height: min(92vw, 420px);
   }
 }

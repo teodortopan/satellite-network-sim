@@ -1,13 +1,13 @@
-// Every story can be understood by a visitor who has never seen the project: a "What to try"
-// line, a legend right beside its globe, the longer explanation folded under "How to read
-// this", the files and settings under "Details and sources", and the globe with its controls
-// on the first screen of a 1440x900 window. The menu names each story with a plain summary.
+// The page can be understood by a visitor who has never seen the project. The landing page shows
+// one thing: at most 60 words and 6 things to press. A tour's step fits the window, with every
+// word that needs it explained on the spot. A full data page has a "What to try" line, a legend
+// right beside its globe, the longer explanation folded under "How to read this", the files and
+// settings under "Details and sources", and the globe with its controls on the first screen.
 
-import { expect, test } from '@playwright/test';
-import { open } from './helpers';
+import { expect, test, type Page } from '@playwright/test';
+import { open, watchErrors } from './helpers';
 
 const GLOBES: Record<string, string> = {
-  explore: '.stage-globe',
   failure: '.lanes',
   route: '.stage-globe',
   constellation: '.stage-globe',
@@ -73,19 +73,124 @@ for (const [story, globe] of Object.entries(GLOBES)) {
   });
 }
 
-test('the menu lists "Try it" first, then the saved runs, each with a plain one-line summary', async ({ page }) => {
-  await open(page, 'route');
-  const menu = page.locator('#story-menu');
-  await expect(menu.locator('.menu-label')).toHaveText('Saved runs');
-  await expect(menu.locator('.menu-primary a[data-story]')).toHaveCount(1);
-  await expect(menu.locator('a[data-story]').first()).toHaveAttribute('data-story', 'explore');
-  await expect(menu.locator('a[data-story]').first().locator('.menu-title')).toHaveText('Try it');
-  const links = menu.locator('a[data-story]');
-  expect(await links.count()).toBe(Object.keys(GLOBES).length);
-  for (const link of await links.all()) {
-    const summary = (await link.getAttribute('title')) ?? '';
-    expect(summary.length).toBeGreaterThan(20);
-    await expect(link.locator('.menu-summary')).toHaveText(summary);
+const TOURS = ['why', 'broken-satellite', 'changing-path', 'one-network', 'many-failures'];
+const FULL_PAGES: Record<string, string> = { failure: 'broken-satellite', route: 'changing-path', constellation: 'one-network', resilience: 'many-failures' };
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test.describe(`at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    /** The words and things to press a visitor sees in the window, without scrolling. */
+    const inView = (page: Page): Promise<{ words: string[]; controls: number }> =>
+      page.evaluate(() => {
+        const seen = (r: DOMRect | undefined): boolean => r !== undefined && r.width > 0 && r.top < innerHeight && r.bottom > 0;
+        const words: string[] = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+          const parent = n.parentElement;
+          if (parent === null || parent.closest('script, style, .place-label') !== null || !parent.checkVisibility()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          if (seen(range.getBoundingClientRect())) words.push(...(n.textContent ?? '').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)));
+        }
+        const controls = [...document.querySelectorAll<HTMLElement>('a, button, input')].filter((e) => e.checkVisibility() && seen(e.getBoundingClientRect()));
+        for (const c of controls) if (c instanceof HTMLInputElement) words.push(...c.value.split(/\s+/));
+        return { words, controls: controls.length };
+      });
+
+    test('the first screen says one thing: the globe, one sentence, few words, few buttons', async ({ page }) => {
+      await page.goto('./');
+      await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+      const { words, controls } = await inView(page);
+      expect(words.length, words.join(' ')).toBeLessThanOrEqual(60);
+      expect(controls).toBeLessThanOrEqual(6);
+      for (const selector of ['.globe-box', '.sentence', '.trip-bar', '.home-why', '.home-pause']) {
+        const box = await page.locator(selector).boundingBox();
+        expect(box, `${selector} is on the page`).not.toBeNull();
+        expect(Math.round((box?.y ?? height) + (box?.height ?? 0)), `${selector} is on the first screen`).toBeLessThanOrEqual(height);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), 'nothing is cut off sideways').toBeLessThanOrEqual(width);
+      // The suggestions under a name fit too.
+      await page.locator('.place-box').nth(1).locator('input').fill('san');
+      const list = await page.locator('.place-suggestions').nth(1).boundingBox();
+      expect((list?.x ?? 0) + (list?.width ?? 9999)).toBeLessThanOrEqual(width);
+    });
+
+    for (const [i, id] of TOURS.entries()) {
+      test(`the tour ${id} can be walked with the keyboard, and every dotted word explains itself`, async ({ page }) => {
+        const errors = watchErrors(page);
+        await open(page, id);
+        const tour = page.locator('.tour');
+        const steps = await page.locator('.steps button').count();
+        expect(steps).toBeGreaterThanOrEqual(6);
+        for (let step = 1; step <= steps; step++) {
+          await expect(tour).toHaveAttribute('data-step', String(step));
+          await expect(page.locator('.tour-title')).not.toBeEmpty();
+          await expect(page.locator('.steps button').nth(step - 1)).toHaveAttribute('aria-current', 'step');
+          expect(await page.evaluate(() => document.documentElement.scrollWidth), `step ${step} is not cut off sideways`).toBeLessThanOrEqual(width);
+          for (const selector of ['.globe-box', '.tour-text', '.tour .primary']) {
+            const box = await page.locator(selector).boundingBox();
+            expect(Math.round((box?.y ?? height) + (box?.height ?? 0)), `${selector} of step ${step} is in the window`).toBeLessThanOrEqual(height);
+          }
+          for (const word of await page.locator('.tour-text .word').all()) {
+            await word.focus();
+            await page.keyboard.press('Enter');
+            await expect(word).toHaveAttribute('aria-expanded', 'true');
+            const meaning = page.locator('#definition');
+            await expect(meaning).toBeVisible();
+            expect(((await meaning.textContent()) ?? '').length).toBeGreaterThan(30);
+            const box = await meaning.boundingBox();
+            expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 9999) <= width, 'its meaning fits the window').toBe(true);
+            await page.keyboard.press('Escape');
+            await expect(meaning).toBeHidden();
+          }
+          await page.keyboard.press('ArrowRight');
+        }
+        const next = TOURS[i + 1];
+        if (next === undefined) await expect(page.locator('.home')).toBeVisible();
+        else await expect(tour).toHaveAttribute('data-tour', next);
+        expect(errors).toEqual([]);
+      });
+    }
+  });
+}
+
+test('the landing page leads to the five tours, a tour to its data, and that to the full page and back', async ({ page }) => {
+  await open(page, 'explore');
+  const links = page.locator('.tour-list a');
+  await expect(links).toHaveCount(TOURS.length);
+  for (const [i, id] of TOURS.entries()) await expect(links.nth(i)).toHaveAttribute('href', `#${id}`);
+  await page.getByRole('link', { name: 'Tours' }).click();
+  await expect(page.locator('#tours')).toBeInViewport();
+
+  for (const [full, id] of Object.entries(FULL_PAGES)) {
+    await open(page, id);
+    await page.locator('.tour-data').click();
+    const drawer = page.locator('dialog.drawer');
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('What we had to assume');
+    expect(await drawer.locator('table').count()).toBeGreaterThanOrEqual(1);
+    await drawer.locator('.full-page').click();
+    await expect(page.locator('body')).toHaveAttribute('data-page', full);
+    await expect(page.locator('.story .intro h1')).toBeVisible();
+    await page.getByRole('link', { name: 'Take the tour' }).click();
+    await expect(page.locator('.tour')).toHaveAttribute('data-tour', id);
   }
-  await expect(menu.locator('a[aria-current="page"]')).toHaveAttribute('data-story', 'route');
+  await page.locator('#mark a').click();
+  await expect(page.locator('.home')).toBeVisible();
+});
+
+test('a visitor who asks for less motion gets still pictures', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, 'broken-satellite');
+  await expect(page.locator('.globe-box')).toHaveAttribute('data-look', 'still');
+  await page.locator('.tour .primary').click();
+  // The words of the new step, drawn: from here on nothing moves.
+  await expect(page.locator('.now-state')).toHaveText('Messages are being lost');
+  const t = await page.locator('.tour').getAttribute('data-t');
+  await page.waitForTimeout(700);
+  expect(await page.locator('.tour').getAttribute('data-t')).toBe(t);
 });

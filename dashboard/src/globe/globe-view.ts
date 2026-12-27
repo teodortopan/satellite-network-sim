@@ -82,6 +82,16 @@ export class GlobeView {
     this.invalidate();
   }
 
+  /** Stand at `camera` and turn to `target` (scene coordinates), with `up` pointing up in the
+   * picture; dragging then turns around the target. */
+  stand(target: readonly number[], camera: readonly number[], up: readonly number[]): void {
+    this.camera.up.set(up[0] ?? 0, up[1] ?? 1, up[2] ?? 0);
+    this.controls.target.set(target[0] ?? 0, target[1] ?? 0, target[2] ?? 0);
+    this.camera.position.set(camera[0] ?? 0, camera[1] ?? 0, camera[2] ?? 0);
+    this.controls.update();
+    this.invalidate();
+  }
+
   /** How much bigger dots are drawn than at the nominal distance (they grow as one zooms in). */
   get zoom(): number {
     return Math.sqrt(NOMINAL_DISTANCE / this.camera.position.length());

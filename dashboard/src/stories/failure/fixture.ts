@@ -48,6 +48,11 @@ export function storyJson(): Record<string, unknown> {
         failure_s: 10,
         failed: { satellites: [1], links: [], gateways: [] },
         home_pop: 3,
+        before: {
+          at_s: 9,
+          one_way_ms: 66.5,
+          legs: { up_km: 700, up_ms: 2.3, lasers_km: 1500, lasers_ms: 5, down_km: 800, down_ms: 2.7, cable_to_exit_km: 0, cable_to_exit_ms: 0, cable_from_exit_km: 8500, cable_from_exit_ms: 56.5 },
+        },
         lanes: {
           baseline: [delivered(0, 20, [0, 1])],
           reference: lane,

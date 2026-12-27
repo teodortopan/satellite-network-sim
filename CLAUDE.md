@@ -43,10 +43,13 @@ glossary of every orbital term used here.
   Measured in a cloud session (x86-64, 4 cores, 2026-11-23): the full check takes
   about 16 minutes once the build trees exist, and longer on a session's first run,
   which compiles everything. clang-tidy is the longest step (about 8 minutes when
-  the cores are shared with other work); the 805 sanitizer tests take under a minute
+  the cores are shared with other work); the 852 sanitizer tests take under a minute
   with either compiler. Prefer `asan-clang` while iterating.
 - `topology`, `routing` and `failures` take `--threads N` (default 1): the threads share the
   work of each step, and every output is byte-identical with any number.
+- `failures --batch FILE` does many runs in one process and shares the snapshot, shells,
+  positions and ground links between them; `python/run_phase4.py` hands its runs over that way
+  (up to 1.8 GB per job, so give `--jobs 3` on a machine with 8 GB).
 - `python/compare_spacex.py` (against SpaceX's trajectory files) and
   `python/plot_phase1.py` (the report's plots) are run by hand; the exact
   commands are in `docs/phase-1-results.md`. The same goes for Phase 2:
@@ -64,8 +67,9 @@ glossary of every orbital term used here.
   picks up where a stopped run left off; failure files from `python/make_failures.py`), its
   two comparisons (`python/compare_failures.py`) and `python/plot_phase4.py` are run by hand
   as well, with commands in `docs/phase-4-results.md`.
-- The dashboard (`dashboard/`, specs `docs/phase-5-dashboard.md` and
-  `docs/phase-6-playground.md`): `python/export_dashboard.py`
+- The dashboard (`dashboard/`, specs `docs/phase-5-dashboard.md`,
+  `docs/phase-6-playground.md` and, for its design and the words of its tours,
+  `docs/phase-7-redesign.md`): `python/export_dashboard.py`
   writes its data into `dashboard/public/data/` (not in git; `--small` for tests, about 30
   seconds; the full export about 2 minutes on 4 cores) and `python/check_dashboard_data.py` checks it. In
   `dashboard/`: `npm run dev`, `build`, `typecheck`, `lint`, `test`, `e2e`. The file shapes are
@@ -115,7 +119,7 @@ glossary of every orbital term used here.
 | `apps/common/` | Helpers every program shares: CSV, statistics, time steps, arguments |
 | `tests/<module>/` | GoogleTest per module, with small fixtures |
 | `tests/failures_app/` | The `failures` program's core on hand-made geometry, re-matching on ideal shells, the real geometry against `StepSource` |
-| `dashboard/` | The web page: loaders that validate every file, the clock, the globe (three.js), charts (uPlot), one module per story under `src/stories/`, the routing program's runner, worker and CSV converter under `src/engine/`, the engine check in `scripts/`, unit tests beside the code, browser tests in `e2e/` |
+| `dashboard/` | The web page: loaders that validate every file, the clock, the globe (three.js), charts (uPlot), the landing page (`src/home/`, `src/trip/`), the five tours (`src/tour/`, `src/tours/`) on one shared globe (`src/scene/`), the four data pages under `src/stories/`, the routing program's runner, worker and CSV converter under `src/engine/`, the engine check in `scripts/`, unit tests beside the code, browser tests in `e2e/` |
 | `python/` | The dashboard's export and data check, snapshot and ground-data download, reference generation, validation (four independent models), SpaceX comparison, the Phase 2 runs, the Phase 3 reproductions, the Phase 4 failure files, runs and comparisons, plots |
 | `data/starlink/<date>/` | One dated snapshot: element sets, IERS file, trajectory checksums |
 | `data/ground/` | Cities and pairs; `places/`: the places a dashboard visitor can search; per date: SpaceX's PoP and location files, the community gateway list, assumed gateways; `hypatia/`: Hypatia's 100 cities |
@@ -217,6 +221,9 @@ A pool is passed as an argument by the program that made it; there is no global 
   its laser links are known down", because a working satellite whose neighbours all failed
   still carries traffic between two ground sites: that guess made every view wrong for good
   at a 30% failed share.
+- Prefer adding any new input that decides positions or ground links to the keys in
+  `apps/inputs/shared.cpp` over assuming the runs of a batch agree on it, because a wrong
+  share gives plausible wrong numbers.
 - Prefer a number in the dashboard's exported files over anything worked out in the page,
   because the data check can only vouch for what is in the files. The page interpolates
   positions, looks up the state at a time and formats; nothing else. The one exception is a
@@ -229,9 +236,13 @@ A pool is passed as an argument by the program that made it; there is no global 
 - Prefer giving a WebAssembly build its header-only libraries from a directory of their own
   (`/opt/wasm-deps` in the image) over Ubuntu's package configurations, because those add
   `/usr/include` and the host's C headers then break the compile.
-- Prefer grey level, line width, dashes and dot shape with a swatch beside the name over any
-  hue in the dashboard, because the page is black, white and greys only and a browser test
-  fails on a pixel with a hue.
+- Prefer grey level, line width, dashes and dot shape with a swatch beside the name over a hue
+  in the dashboard, because the data pages are black, white and greys only, the landing page and
+  the tours have one accent colour for what the words are about (`ACCENT` in
+  `dashboard/src/theme.ts`), and a browser test fails on any other hue.
+- Prefer changing a tour's words together with `docs/phase-7-redesign.md` section 3 over editing
+  only the code, because the owner approves the words there, and prefer a sentence that holds for
+  any run over one that fits today's numbers, because the numbers are filled in.
 - Prefer interpolating positions along the arc after turning the later sample back by the
   Earth's rotation over a straight line between Earth-fixed samples, because at a 60 s sample
   step the arc is off by 12 m at most and the straight line by kilometres.

@@ -10,19 +10,11 @@
   </head>
   <body>
     <header class="masthead">
-      <p class="mark">Satellite network simulator</p>
-      <nav id="story-menu" class="story-menu" aria-label="Stories"></nav>
+      <p id="mark" class="mark">Satellite network simulator</p>
+      <nav id="way" class="way" aria-label="Pages"></nav>
     </header>
     <div id="status" class="status" aria-live="polite"></div>
     <main id="story"></main>
-    <footer class="colophon">
-      <p id="about-data"></p>
-      <p>Everything else you see (the laser links, the routes, the travel times, the breaks) was
-        computed by this project's simulator: the saved runs were worked out in advance and are
-        replayed here, moving the satellites smoothly between saved positions; on "Try it", the
-        same simulator, compiled to WebAssembly, works out your route in your browser. Land
-        outlines and place names: Natural Earth, public domain.</p>
-    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

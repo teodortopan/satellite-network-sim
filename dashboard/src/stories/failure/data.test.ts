@@ -25,6 +25,7 @@ describe('story-failure.json checks', () => {
     const s = story.scenarios[0];
     expect(s?.lanes.planner[1]?.failed_element).toEqual({ kind: 'satellite', sat: 1 });
     expect(s?.measures.flooding.reports).toBeNull();
+    expect(s?.before.legs.cable_from_exit_ms).toBe(56.5);
     expect(s?.facts[0]?.detectors[1]).toEqual({ kind: 'gateway', index: 2, t_s: 10.05 });
   });
 
@@ -39,6 +40,12 @@ describe('story-failure.json checks', () => {
     const story = storyJson();
     scenario(story).home_pop = 0;
     expect(problem(story)).toBe('scenarios[0].home_pop is site 0, a city, not a pop');
+  });
+
+  it('refuse a path before the failure with a part missing', () => {
+    const story = storyJson();
+    delete ((scenario(story).before as Record<string, unknown>).legs as Record<string, unknown>).down_ms;
+    expect(problem(story)).toBe('scenarios[0].before.legs.down_ms is missing');
   });
 
   it('refuse a missing measure', () => {

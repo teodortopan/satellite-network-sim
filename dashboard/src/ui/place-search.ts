@@ -95,22 +95,20 @@ export function placeLabel(p: Pick<Place, 'name' | 'region' | 'country'>): strin
 export interface Chosen {
   /** The short name: the headline, the globe, the engine's file. */
   name: string;
-  /** What the box shows. */
-  label: string;
   lat_deg: number;
   lon_deg: number;
 }
 
-/** A listed place in a box: its name and country (the list under the box shows the region too). */
+/** A listed place in a box. */
 export function chosenFrom(p: Place): Chosen {
-  const label = p.country.trim() === '' || fold(p.country) === fold(p.name) ? p.name : `${p.name}, ${p.country}`;
-  return { name: p.name, label, lat_deg: p.lat_deg, lon_deg: p.lon_deg };
+  return { name: p.name, lat_deg: p.lat_deg, lon_deg: p.lon_deg };
 }
 
 let boxes = 0;
 
 /**
- * One place box: a labelled text field (role combobox) and its suggestion list (role listbox).
+ * One place box, a part of a sentence: a labelled text field as wide as the place's name (role
+ * combobox) and its suggestion list (role listbox).
  * Arrow keys move through the suggestions, Enter takes the highlighted one (or the first),
  * Escape closes the list; a click or tap on a suggestion takes it.
  */
@@ -121,17 +119,16 @@ export class PlaceBox {
   private shown: Place[] = [];
   private active = -1;
   private value: Chosen | null = null;
+  /** The last place chosen: what a box left half typed goes back to. */
+  private last: Chosen | null = null;
 
+  /** A box is part of a sentence: it holds the place's short name and is as wide as that. */
   constructor(
     label: string,
-    private readonly index: PlaceIndex,
+    private index: PlaceIndex,
     private readonly events: {
       /** A place was chosen (from the list or by set()). */
       onChoose: (box: PlaceBox, chosen: Chosen) => void;
-      /** The box got the focus: it is the one the globe sets now. */
-      onFocus: (box: PlaceBox) => void;
-      /** Enter in the box with nothing to choose from the list. */
-      onSubmit: () => void;
     },
   ) {
     const id = `place-box-${++boxes}`;
@@ -146,23 +143,23 @@ export class PlaceBox {
       </div>`;
     (this.element.querySelector('label') as HTMLElement).textContent = label;
     this.input = this.element.querySelector('input') as HTMLInputElement;
-    this.input.placeholder = 'Type a city or town';
+    this.input.placeholder = 'a city or town';
     this.list = this.element.querySelector('ul') as HTMLUListElement;
     this.list.setAttribute('aria-label', `Places for ${label}`);
 
     this.input.addEventListener('input', () => {
       this.value = null;
       this.element.dataset.chosen = 'false';
+      this.fit();
       this.suggest();
     });
     this.input.addEventListener('focus', () => {
-      this.events.onFocus(this);
       this.input.select();
     });
     this.input.addEventListener('blur', () => {
+      // Leaving a half-typed box: back to the place it held.
+      if (this.value === null && this.last !== null) this.set(this.last);
       this.close();
-      // Leaving a half-typed box: show the place it still holds, if any.
-      if (this.value !== null) this.input.value = this.value.label;
     });
     this.input.addEventListener('keydown', (e) => this.key(e));
     // Taken on pointerdown, before the field loses the focus (which closes the list).
@@ -179,21 +176,31 @@ export class PlaceBox {
     return this.value;
   }
 
-  /** The best match of what is typed (for a press of the button without choosing). */
-  get bestGuess(): Place | null {
-    return searchPlaces(this.index, this.input.value, 1)[0] ?? null;
-  }
-
   set(chosen: Chosen | null, notify = false): void {
     this.value = chosen;
-    this.input.value = chosen?.label ?? '';
+    if (chosen !== null) this.last = chosen;
+    this.input.value = chosen?.name ?? '';
+    this.fit();
     this.element.dataset.chosen = String(chosen !== null);
     this.close();
     if (chosen !== null && notify) this.events.onChoose(this, chosen);
   }
 
-  setActive(on: boolean): void {
-    this.element.dataset.active = String(on);
+  /** The place on screen is now this one: shown, but never over what is being typed. */
+  hold(chosen: Chosen): void {
+    if (this.value === null && document.activeElement === this.input) this.last = chosen;
+    else this.set(chosen);
+  }
+
+  /** The list to search, once it is loaded. */
+  setIndex(index: PlaceIndex): void {
+    this.index = index;
+    if (this.value === null && document.activeElement === this.input) this.suggest();
+  }
+
+  /** As wide as the text, for browsers that do not size a field by its content. */
+  private fit(): void {
+    this.input.size = Math.max(6, this.input.value.length);
   }
 
   private suggest(): void {
@@ -246,7 +253,6 @@ export class PlaceBox {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (open) this.take(this.active < 0 ? 0 : this.active);
-      else this.events.onSubmit();
     } else if (e.key === 'Escape') {
       if (open || !this.list.hidden) {
         e.preventDefault();

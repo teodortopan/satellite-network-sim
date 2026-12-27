@@ -11,9 +11,8 @@ import { fillFold, introMarkup, legendList } from '../../ui/intro';
 import { patternWords } from '../../ui/words';
 import type { Story, StoryContext } from '../story';
 import { parseDirectionFile, parseRouteIndex, type Direction, type DirectionEntry, type RouteIndex } from './data';
-import { RouteView, STRATEGY_NOTES, strategySwatch, strategyTitle, type Endpoint } from './view';
-
-export { STRATEGY_TITLES } from './view';
+import { STRATEGY_NOTES, strategySwatch, strategyTitle } from './rules';
+import { RouteView, type Endpoint } from './view';
 
 export const routeStory: Story = {
   id: 'route',

@@ -25,7 +25,7 @@ function field(): { field: SatelliteField; data: CommonData } {
       return Promise.resolve(view.buffer);
     },
   } as unknown as DataSource;
-  const data = { source, positions: new PositionStore(source), satellites: { shells: ['a'], norad: [1, 2], name: ['A', 'B'], shell: [0, 0], plane: [0, 0] }, sites: [] };
+  const data = { source, positions: new PositionStore(source), satellites: { shells: ['a'], norad: [1, 2], name: ['A', 'B'], shell: [0, 0], plane: [0, 0], indexInPlane: [0, 1] }, sites: [] };
   return { field: new SatelliteField(data, new Uint32Array([0, 1])), data };
 }
 

@@ -18,12 +18,15 @@ async function still(page: Page): Promise<void> {
 }
 
 async function pause(page: Page): Promise<void> {
-  const play = page.locator('.clock-play');
+  const play = page.locator('.clock-play, .home-pause, .tour-pause');
   if ((await play.count()) === 0) return;
+  // The clock's button is pressed while it plays; the landing page's and a tour's say what a
+  // press would do.
+  const playing = async (): Promise<boolean> => ((await play.textContent()) ?? '').trim() === 'Pause' || (await play.evaluate((e) => e.matches('.clock-play[aria-pressed="true"]')));
   await expect(async () => {
-    if ((await play.getAttribute('aria-pressed')) === 'true') await play.click();
+    if (await playing()) await play.click();
     await page.waitForTimeout(300);
-    expect(await play.getAttribute('aria-pressed')).toBe('false');
+    expect(await playing()).toBe(false);
   }).toPass({ timeout: 30_000 });
 }
 
@@ -36,7 +39,9 @@ async function drawsAfter(page: Page, what: string, action: () => Promise<unknow
 }
 
 const STORIES: { id: string; actions: { what: string; press: string }[] }[] = [
-  { id: 'explore', actions: [{ what: 'hiding the satellites', press: '.toggle[data-value="satellites"]' }, { what: 'swapping the places', press: '.trip-swap' }, { what: 'switching a rule off', press: '.toggle[data-value="lowest-delay"]' }] },
+  { id: 'explore', actions: [] },
+  { id: 'why', actions: [{ what: 'the next step', press: '.primary' }] },
+  { id: 'many-failures', actions: [{ what: 'the next step', press: '.primary' }] },
   { id: 'route', actions: [{ what: 'the other direction', press: '.segmented[aria-label="Direction"] button >> nth=1' }] },
   { id: 'failure', actions: [] },
   { id: 'constellation', actions: [{ what: 'hiding the ground stations', press: '.toggle[data-value="gateway"]' }, { what: 'another laser pattern', press: '.segmented[aria-label="Laser pattern"] button >> nth=0' }] },
@@ -50,7 +55,11 @@ for (const { id, actions } of STORIES) {
     await still(page);
     expect(await draws(page), 'it was drawn at all').toBeGreaterThan(0);
 
-    for (const { what, press } of actions) await drawsAfter(page, what, () => page.locator(press).click());
+    for (const { what, press } of actions) {
+      await drawsAfter(page, what, () => page.locator(press).click());
+      // A tour's next step plays its own few seconds, so it has to be paused again.
+      await pause(page);
+    }
     if ((await page.locator('.clock').count()) > 0) await drawsAfter(page, 'moving the clock', () => seek(page, 12));
     await drawsAfter(page, 'a smaller window', () => page.setViewportSize({ width: 1100, height: 800 }));
     const globe = page.locator('.globe-canvas');

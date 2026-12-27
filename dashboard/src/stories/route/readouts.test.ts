@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RouteState } from './state';
-import { stateText, strategyTitle } from './view';
+import { stateText } from './readouts';
+import { strategyTitle } from './rules';
 
 const name = (): string => 'STARLINK-1';
 
