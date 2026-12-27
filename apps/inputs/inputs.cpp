@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <ostream>
@@ -19,6 +20,7 @@
 
 #include "common/csv.hpp"
 #include "common/steps.hpp"
+#include "inputs/shared.hpp"
 #include "satsim/constellation/classification.hpp"
 #include "satsim/constellation/config_file.hpp"
 #include "satsim/core/physical_constants.hpp"
@@ -97,9 +99,60 @@ std::optional<std::string> load_gateway_file(const fs::path& path, GatewaySource
   return std::nullopt;
 }
 
+// Loads the gateways and PoPs of a ground-data directory.
+std::variant<SharedGround, std::string> load_ground_directory(const fs::path& dir) {
+  std::vector<GatewaySite> gateways;
+  GroundCounts counts;
+  if (auto error = load_gateway_file(dir / kGatewaysFileName, GatewaySource::kReal, gateways,
+                                     counts.real_gateways, counts.real_operational)) {
+    return std::move(*error);
+  }
+  const fs::path assumed_path = dir / kAssumedGatewaysFileName;
+  std::error_code ec;
+  counts.assumed_file = fs::exists(assumed_path, ec);
+  if (counts.assumed_file) {
+    if (auto error = load_gateway_file(assumed_path, GatewaySource::kAssumed, gateways,
+                                       counts.assumed_gateways, counts.assumed_operational)) {
+      return std::move(*error);
+    }
+  }
+
+  const fs::path pops_path = dir / kPopCodesFileName;
+  ground::JsonLoadResult<ground::Pop> pops = ground::load_pop_codes(pops_path);
+  if (pops.file_error) {
+    return std::move(*pops.file_error);
+  }
+  if (auto error = first_record_error(pops_path, pops.record_errors, "record")) {
+    return std::move(*error);
+  }
+  const fs::path blocks_path = dir / kPopBlocksFileName;
+  ground::CsvLoadResult<ground::PopBlock> blocks = ground::load_starlink_pops(blocks_path);
+  if (blocks.file_error) {
+    return std::move(*blocks.file_error);
+  }
+  if (auto error = first_line_error(blocks_path, blocks.line_errors)) {
+    return std::move(*error);
+  }
+  const fs::path geofeed_path = dir / kGeofeedFileName;
+  ground::CsvLoadResult<ground::GeofeedEntry> geofeed = ground::load_starlink_geofeed(geofeed_path);
+  if (geofeed.file_error) {
+    return std::move(*geofeed.file_error);
+  }
+  if (auto error = first_line_error(geofeed_path, geofeed.line_errors)) {
+    return std::move(*error);
+  }
+  counts.pops = pops.records.size();
+  counts.pop_blocks = blocks.records.size();
+  counts.geofeed_blocks = geofeed.records.size();
+  ground::HomePopFinder finder(geofeed.records, blocks.records, pops.records);
+  counts.assignment = finder.assignment();
+  return SharedGround{
+      .gateways = std::move(gateways), .counts = std::move(counts), .finder = std::move(finder)};
+}
+
 // Loads the cities, gateways and PoPs, finds every city's home PoP and selects the pairs.
-std::optional<std::string> load_ground(const InputOptions& options, Inputs& run) {
-  const fs::path& dir = options.ground_dir;
+std::optional<std::string> load_ground(const InputOptions& options, SharedInputs& shared,
+                                       Inputs& run) {
   ground::CitiesLoadResult cities = ground::load_cities(options.cities_file);
   if (cities.file_error) {
     return cities.file_error;
@@ -110,59 +163,24 @@ std::optional<std::string> load_ground(const InputOptions& options, Inputs& run)
   if (auto error = first_record_error(options.cities_file, cities.pair_errors, "pair")) {
     return error;
   }
-
-  GroundCounts& counts = run.ground;
-  if (auto error = load_gateway_file(dir / kGatewaysFileName, GatewaySource::kReal, run.gateways,
-                                     counts.real_gateways, counts.real_operational)) {
-    return error;
-  }
-  const fs::path assumed_path = dir / kAssumedGatewaysFileName;
-  std::error_code ec;
-  counts.assumed_file = fs::exists(assumed_path, ec);
-  if (counts.assumed_file) {
-    if (auto error = load_gateway_file(assumed_path, GatewaySource::kAssumed, run.gateways,
-                                       counts.assumed_gateways, counts.assumed_operational)) {
-      return error;
+  std::shared_ptr<SharedGround> ground = shared.ground.find(options.ground_dir);
+  if (!ground) {
+    std::variant<SharedGround, std::string> loaded = load_ground_directory(options.ground_dir);
+    if (auto* error = std::get_if<std::string>(&loaded)) {
+      return std::move(*error);
     }
+    ground = shared.ground.add(options.ground_dir, std::move(std::get<SharedGround>(loaded)));
   }
-
-  const fs::path pops_path = dir / kPopCodesFileName;
-  ground::JsonLoadResult<ground::Pop> pops = ground::load_pop_codes(pops_path);
-  if (pops.file_error) {
-    return pops.file_error;
-  }
-  if (auto error = first_record_error(pops_path, pops.record_errors, "record")) {
-    return error;
-  }
-  const fs::path blocks_path = dir / kPopBlocksFileName;
-  ground::CsvLoadResult<ground::PopBlock> blocks = ground::load_starlink_pops(blocks_path);
-  if (blocks.file_error) {
-    return blocks.file_error;
-  }
-  if (auto error = first_line_error(blocks_path, blocks.line_errors)) {
-    return error;
-  }
-  const fs::path geofeed_path = dir / kGeofeedFileName;
-  ground::CsvLoadResult<ground::GeofeedEntry> geofeed = ground::load_starlink_geofeed(geofeed_path);
-  if (geofeed.file_error) {
-    return geofeed.file_error;
-  }
-  if (auto error = first_line_error(geofeed_path, geofeed.line_errors)) {
-    return error;
-  }
-  counts.pops = pops.records.size();
-  counts.pop_blocks = blocks.records.size();
-  counts.geofeed_blocks = geofeed.records.size();
-  const ground::HomePopFinder finder(geofeed.records, blocks.records, pops.records);
-  counts.assignment = finder.assignment();
+  run.gateways = ground->gateways;
+  run.ground = ground->counts;
 
   run.cities = std::move(cities.cities);
   run.home_pops.reserve(run.cities.size());
   for (const ground::City& city : run.cities) {
-    run.home_pops.push_back(finder.find(city));
+    run.home_pops.push_back(ground->finder.find(city));
   }
 
-  counts.pairs_in_file = cities.pairs.size();
+  run.ground.pairs_in_file = cities.pairs.size();
   const auto index_of = [&](const std::string& name) {
     const auto it = std::find_if(run.cities.begin(), run.cities.end(),
                                  [&](const ground::City& c) { return c.site.name == name; });
@@ -211,6 +229,60 @@ constellation::Classification working_classification(const constellation::Classi
     }
   }
   return working;
+}
+
+// The element sets of a snapshot directory.
+std::variant<SharedElements, std::string> load_elements(const fs::path& dir) {
+  orbit::SnapshotElementsOrError loaded = orbit::load_snapshot_elements(dir);
+  if (auto* error = std::get_if<std::string>(&loaded)) {
+    return std::move(*error);
+  }
+  auto& elements = std::get<orbit::SnapshotElements>(loaded);
+  SharedElements result{.standard_file = std::move(elements.standard_file),
+                        .supplemental_file = std::move(elements.supplemental_file),
+                        .superseded = elements.selection.superseded.size(),
+                        .sets = {}};
+  result.sets.reserve(elements.selection.selected.size());
+  for (const orbit::SourcedElementSet& s : elements.selection.selected) {
+    result.sets.push_back(s.elements);
+  }
+  return result;
+}
+
+// The shells and planes at the key's reference time, which `eop` covers, and every plane
+// member's propagator and position there.
+std::variant<SharedNetwork, std::string> build_network(const NetworkKey& key,
+                                                       const SharedElements& elements,
+                                                       const time::EarthOrientationTable& eop) {
+  constellation::ClassificationOrError classified =
+      constellation::classify_constellation(elements.sets, key.reference, key.config);
+  if (auto* error = std::get_if<std::string>(&classified)) {
+    return "classification: " + *error;  // Unreachable: the config was checked.
+  }
+  const auto& shells = key.config.shells;
+  std::vector<bool> shell_used(shells.size(), key.shells.empty());
+  for (std::size_t s = 0; s < shells.size(); ++s) {
+    if (std::find(key.shells.begin(), key.shells.end(), shells[s].name) != key.shells.end()) {
+      shell_used[s] = true;
+    }
+  }
+  auto& classification = std::get<constellation::Classification>(classified);
+  constellation::Classification working = working_classification(classification, shell_used);
+  std::vector<std::optional<orbit::Propagator>> propagators =
+      topology::plane_member_propagators(working, elements.sets);
+  const std::optional<time::EarthOrientation> eop_reference = eop.at(key.reference);
+  if (!eop_reference) {
+    return std::string("no Earth-orientation values for the plan time");  // Checked before.
+  }
+  topology::StepPositions at_reference =
+      topology::positions_at(propagators, key.reference, *eop_reference);
+  return SharedNetwork{.classification = std::move(classification),
+                       .shell_used = std::move(shell_used),
+                       .working = std::move(working),
+                       .propagators = std::move(propagators),
+                       .at_reference = std::move(at_reference),
+                       .plans = {},
+                       .steps = nullptr};
 }
 
 std::optional<std::string> check_options(const InputOptions& options) {
@@ -293,7 +365,10 @@ std::string_view name_of(ground::HomePopLevel level) noexcept {
   return "unknown";
 }
 
-InputsOrError prepare_inputs(const InputOptions& options_given) {
+InputsOrError prepare_inputs(const InputOptions& options_given, SharedInputs* shared_or_null) {
+  // A run on its own goes the same way, through a store that ends with this call.
+  SharedInputs own;
+  SharedInputs& shared = shared_or_null != nullptr ? *shared_or_null : own;
   InputOptions options = options_given;
   if (options.shells_file) {
     constellation::ClassificationConfigOrError config =
@@ -335,16 +410,20 @@ InputsOrError prepare_inputs(const InputOptions& options_given) {
   // Earth orientation first: quick to load, and every step can be checked before anything
   // slow is parsed.
   const fs::path eop_path = dir / orbit::kEarthOrientationFileName;
-  time::EarthOrientationLoadResult eop = time::load_earth_orientation(eop_path);
-  if (!eop.table) {
-    return eop.error.value_or(eop_path.string() + ": could not be loaded");
+  std::shared_ptr<const time::EarthOrientationTable> eop = shared.earth_orientation.find(dir);
+  if (!eop) {
+    time::EarthOrientationLoadResult read = time::load_earth_orientation(eop_path);
+    if (!read.table) {
+      return read.error.value_or(eop_path.string() + ": could not be loaded");
+    }
+    eop = shared.earth_orientation.add(dir, std::move(*read.table));
   }
   Inputs run{.config = options.classification,
              .time_count = app::step_count(options.duration_ns, options.step_ns),
              .fraction_digits = app::fraction_digits_for(options.start, options.step_ns),
              .first_time = {},
              .last_time = {},
-             .earth_orientation = std::move(*eop.table),
+             .earth_orientation = *eop,
              .standard_file = {},
              .supplemental_file = {},
              .superseded = 0,
@@ -358,7 +437,8 @@ InputsOrError prepare_inputs(const InputOptions& options_given) {
              .home_pops = {},
              .gateways = {},
              .ground = {},
-             .directions = {}};
+             .directions = {},
+             .shared_steps = nullptr};
   const time::UtcTime last = app::time_of_step(options.start, options.step_ns, run.time_count - 1);
   run.first_time = app::format_utc_iso(options.start, run.fraction_digits);
   run.last_time = app::format_utc_iso(last, run.fraction_digits);
@@ -384,48 +464,38 @@ InputsOrError prepare_inputs(const InputOptions& options_given) {
            " in " + eop_path.string() + " (values are never extrapolated)";
   }
 
-  if (auto error = load_ground(options, run)) {
+  if (auto error = load_ground(options, shared, run)) {
     return std::move(*error);
   }
 
-  orbit::SnapshotElementsOrError loaded = orbit::load_snapshot_elements(dir);
-  if (auto* error = std::get_if<std::string>(&loaded)) {
-    return std::move(*error);
-  }
-  auto& elements = std::get<orbit::SnapshotElements>(loaded);
-  run.standard_file = std::move(elements.standard_file);
-  run.supplemental_file = std::move(elements.supplemental_file);
-  run.superseded = elements.selection.superseded.size();
-  std::vector<orbit::ElementSet> sets;
-  sets.reserve(elements.selection.selected.size());
-  for (const orbit::SourcedElementSet& s : elements.selection.selected) {
-    sets.push_back(s.elements);
-  }
-  constellation::ClassificationOrError classified =
-      constellation::classify_constellation(sets, reference, options.classification);
-  if (auto* error = std::get_if<std::string>(&classified)) {
-    return "classification: " + *error;  // Unreachable: the config was checked.
-  }
-  run.classification = std::move(std::get<constellation::Classification>(classified));
-
-  const auto& shells = options.classification.shells;
-  run.shell_used.assign(shells.size(), options.shells.empty());
-  for (std::size_t s = 0; s < shells.size(); ++s) {
-    if (std::find(options.shells.begin(), options.shells.end(), shells[s].name) !=
-        options.shells.end()) {
-      run.shell_used[s] = true;
+  const NetworkKey key{.snapshot_dir = dir,
+                       .reference = reference,
+                       .config = options.classification,
+                       .shells = options.shells};
+  std::shared_ptr<SharedElements> elements = shared.elements.find(dir);
+  if (!elements) {
+    std::variant<SharedElements, std::string> loaded = load_elements(dir);
+    if (auto* error = std::get_if<std::string>(&loaded)) {
+      return std::move(*error);
     }
+    elements = shared.elements.add(dir, std::move(std::get<SharedElements>(loaded)));
   }
-  run.working = working_classification(run.classification, run.shell_used);
-  run.propagators = topology::plane_member_propagators(run.working, sets);
-
-  const std::optional<time::EarthOrientation> eop_reference = run.earth_orientation.at(reference);
-  if (!eop_reference) {
-    return std::string("no Earth-orientation values for the plan time");  // Checked above.
+  run.standard_file = elements->standard_file;
+  run.supplemental_file = elements->supplemental_file;
+  run.superseded = elements->superseded;
+  std::shared_ptr<SharedNetwork> network = shared.networks.find(key);
+  if (!network) {
+    std::variant<SharedNetwork, std::string> built = build_network(key, *elements, *eop);
+    if (auto* error = std::get_if<std::string>(&built)) {
+      return std::move(*error);
+    }
+    network = shared.networks.add(key, std::move(std::get<SharedNetwork>(built)));
   }
-  const topology::StepPositions at_reference =
-      topology::positions_at(run.propagators, reference, *eop_reference);
-  run.start_propagation_failures = at_reference.failed_count;
+  run.classification = network->classification;
+  run.shell_used = network->shell_used;
+  run.working = network->working;
+  run.propagators = network->propagators;
+  run.start_propagation_failures = network->at_reference.failed_count;
   if (options.links_file) {
     topology::LinkPlanOrError read = topology::read_link_plan_file(
         *options.links_file, run.working,
@@ -435,9 +505,22 @@ InputsOrError prepare_inputs(const InputOptions& options_given) {
     }
     run.plan = std::move(std::get<topology::LinkPlan>(read));
   } else {
-    run.plan = topology::plan_laser_links(
-        run.working, at_reference.position_ecef_km,
-        {.pattern = options.pattern, .atmosphere_km = options.limits.atmosphere_km});
+    const PlanKey plan_key{.pattern = options.pattern,
+                           .atmosphere_km = options.limits.atmosphere_km};
+    std::shared_ptr<topology::LinkPlan> plan = network->plans.find(plan_key);
+    if (!plan) {
+      plan = network->plans.add(
+          plan_key, topology::plan_laser_links(
+                        network->working, network->at_reference.position_ecef_km,
+                        {.pattern = plan_key.pattern, .atmosphere_km = plan_key.atmosphere_km}));
+    }
+    run.plan = *plan;
+  }
+  if (shared_or_null != nullptr) {
+    if (!network->steps) {
+      network->steps = std::make_shared<SharedSteps>(network->propagators, network->working, *eop);
+    }
+    run.shared_steps = network->steps;
   }
   return run;
 }

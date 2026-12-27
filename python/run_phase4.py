@@ -53,14 +53,18 @@ shares 0.1%, 0.3%, 1%, 3%, 10% and 30%.
   recovery-repointing  random-satellites and attack again with --repoint on.
   pattern              random-satellites with --pattern plus-grid and six.
 
+The program is handed the runs in batches (failures --batch; batches_of): runs over the same
+instants follow one another in one program, which works out the satellites' positions and ground
+links once. Every file is what the run on its own gives. The baselines are runs on their own.
+
 Outputs per run under <out>/<group>/: <name>.failures.csv, <name>.measures.csv,
 <name>.facts.csv, <name>.network.csv, <name>.summary.txt, <name>.status (exit status and wall
-seconds); hand-picked runs also <name>.routes.csv.gz and <name>.events.csv.gz; after-recovery
-runs instead stream the routes CSV and keep <name>.recovery.json (per run: rows, the pairs
-delivered in the baseline and the reference lane, the extra delay of the pairs delivered in
-both), and their summary and measures CSV gzip-compressed (<name>.summary.txt.gz,
-<name>.measures.csv.gz: a block or row per pair, every measure none, as nothing fails in the
-run).
+seconds, which for the first run of a batch include the shared work); hand-picked runs also
+<name>.routes.csv.gz and <name>.events.csv.gz; after-recovery runs instead read the routes CSV,
+delete it and keep <name>.recovery.json (per run: rows, the pairs delivered in the baseline and
+the reference lane, the extra delay of the pairs delivered in both), and their summary and
+measures CSV gzip-compressed (<name>.summary.txt.gz, <name>.measures.csv.gz: a block or row per
+pair, every measure none, as nothing fails in the run).
 
 Recount and cross-check. For every hand-picked run and reaction mode, from the events CSV (spec
 4.7 and 4.10 Details), over [t_f, end of run): black-hole and loop seconds (loop none in
@@ -74,8 +78,8 @@ delivered (min, median, max) and at the first step at or after the settle instan
 against the program's measures CSV (times to 1e-6 s, delays to 1e-6 ms), and t_f against the
 failure file's instant; the baseline's delivered steps against the summary; the events of every
 lane must tile the run. For after-recovery runs the reachability of the baseline and the
-reference lanes and the extra delay are counted here from the streamed routes rows; the rows
-streamed and the baseline's delivered pairs are held against the summary. Any difference fails
+reference lanes and the extra delay are counted here from the routes rows; the rows
+read and the baseline's delivered pairs are held against the summary. Any difference fails
 the script, naming the run and the measure.
 
 Summaries under docs/phase-4-data/:
@@ -127,7 +131,8 @@ Usage (inside the CI image):
     python3 python/run_phase4.py --failures build/validate/bin/failures
 
 --groups selects groups; --reuse keeps the finished runs already in --out (so with every run
-there it rebuilds the summaries without running the program); --jobs runs at the same time.
+there it rebuilds the summaries without running the program); --jobs programs at the same time,
+each of up to 1.8 GB.
 --instants, --pairs, --seeds, --shares and --hypatia-pairs limit the runs, for trials only;
 a trial, or a subset of the groups, needs a --data-dir other than the committed one.
 """
@@ -188,6 +193,12 @@ HAND_GROUPS = ("main", "transient", "detection", "compute", "planner", "repointi
 RECOVERY_GROUPS = ("random-satellites", "random-lasers", "attack", "recovery-repointing",
                    "pattern")  # fmt: skip
 GROUPS = HAND_GROUPS + RECOVERY_GROUPS
+# Runs are handed to the program in batches (batches_of). Costs are in after-recovery runs, which
+# take about 0.7 s; a hand-picked run takes about eight times as long, and the first of a batch
+# half as long again.
+HAND_COST = 8
+MIN_BATCH_COST = 2 * HAND_COST
+MAX_BATCH_COST = 30 * HAND_COST
 TIME_TOLERANCE_S = 1e-6
 DELAY_TOLERANCE_MS = 1e-6
 
@@ -401,9 +412,16 @@ def write_status(path: Path, status: int, elapsed: float) -> None:
 
 
 def gzip_file(src: Path) -> None:
+    """Compresses src to <src>.gz, which is there only once it is whole, and removes src."""
     if src.is_file():
-        with src.open("rb") as a, gzip.open(src.with_name(src.name + ".gz"), "wb", 5) as b:
+        unfinished = src.with_name(src.name + ".gz.unfinished")
+        with (
+            src.open("rb") as a,
+            unfinished.open("wb") as raw,
+            gzip.GzipFile(src.name, "wb", 5, raw) as b,
+        ):
             shutil.copyfileobj(a, b)
+        unfinished.replace(src.with_name(src.name + ".gz"))
         src.unlink()
 
 
@@ -509,63 +527,91 @@ def read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def execute_hand(exe: Path, out: Path, run: HandRun, cities: Path, reuse: bool) -> tuple:
-    p = Paths(out, run.name)
-    done = (p.measures, p.facts, p.network, p.summary, p.status, p.routes_gz, p.events_gz)
-    if reuse and all(f.is_file() for f in done):
-        return run, json.loads(p.status.read_text())
-    start, duration = window(run.instant)
-    command = common_arguments(exe, cities, "study", run.model, utc_at(start), duration)
-    command += [
-        *run.settings.arguments(),
-        "--failures", str(p.failures),
-        "--out", str(p.routes),
-        "--events-out", str(p.events),
-        "--facts-out", str(p.facts),
-        "--measures-out", str(p.measures),
-        "--network-out", str(p.network),
-    ]  # fmt: skip
-    began = time.monotonic()
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    elapsed = time.monotonic() - began
-    p.summary.write_text(result.stdout + result.stderr)
-    gzip_file(p.routes)
-    gzip_file(p.events)
-    write_status(p.status, result.returncode, elapsed)
-    return run, json.loads(p.status.read_text())
+@dataclass(frozen=True)
+class Work:
+    """One run to do: where its files go and the cities file it reads."""
+
+    out: Path
+    run: HandRun | RecoveryRun
+    cities: Path
+
+    @property
+    def paths(self) -> Paths:
+        return Paths(self.out, self.run.name)
+
+    @property
+    def by_hand(self) -> bool:
+        return isinstance(self.run, HandRun)
+
+    @property
+    def window(self) -> tuple[int, int]:
+        """(start offset from the plan time, duration): the instants the program works out."""
+        if self.by_hand:
+            return window(self.run.instant)
+        return instant_offset_s(self.run.instant), 0
+
+    def kept_files(self) -> tuple[Path, ...]:
+        """The files of a finished run. The program writes the status last of its own, and what
+        finish() makes of them is there only when whole, so a run that has them all is done."""
+        p = self.paths
+        if self.by_hand:
+            return p.measures, p.facts, p.network, p.summary, p.status, p.routes_gz, p.events_gz
+        return p.network, p.summary_gz, p.measures_gz, p.facts, p.status, p.recovery
+
+    def finished(self) -> bool:
+        return all(f.is_file() for f in self.kept_files())
+
+    def arguments(self) -> list[str]:
+        """The program's arguments, without its name."""
+        p, run = self.paths, self.run
+        start, duration = self.window
+        roles, model = ("study", run.model) if self.by_hand else ("all", "best-case")
+        command = common_arguments(Path(), self.cities, roles, model, utc_at(start), duration)
+        events = ["--events-out", str(p.events)] if self.by_hand else []
+        return [
+            *command[1:],
+            *run.settings.arguments(),
+            "--failures", str(p.failures),
+            "--out", str(p.routes),
+            *events,
+            "--facts-out", str(p.facts),
+            "--measures-out", str(p.measures),
+            "--network-out", str(p.network),
+        ]  # fmt: skip
+
+    def finish(self) -> None:
+        """What becomes of the files the program wrote."""
+        p = self.paths
+        if self.by_hand:
+            gzip_file(p.routes)
+            gzip_file(p.events)
+            return
+        gzip_file(p.summary)
+        gzip_file(p.measures)
+        result = recovery_counts(p.routes)
+        p.routes.unlink(missing_ok=True)
+        unfinished = p.recovery.with_name(p.recovery.name + ".unfinished")
+        unfinished.write_text(json.dumps(result))
+        unfinished.replace(p.recovery)
 
 
-def execute_recovery(exe: Path, out: Path, run: RecoveryRun, cities: Path, reuse: bool):
-    p = Paths(out, run.name)
-    done = (p.network, p.summary_gz, p.measures_gz, p.facts, p.status, p.recovery)
-    if reuse and all(f.is_file() for f in done):
-        return run, json.loads(p.status.read_text())
-    command = common_arguments(
-        exe, cities, "all", "best-case", utc_at(instant_offset_s(run.instant)), 0
-    )
-    command += [
-        *run.settings.arguments(),
-        "--failures", str(p.failures),
-        "--measures-out", str(p.measures),
-        "--facts-out", str(p.facts),
-        "--network-out", str(p.network),
-        "--out", "-",
-    ]  # fmt: skip
+def recovery_counts(routes: Path) -> dict:
+    """What an after-recovery run keeps of its routes CSV (none if the run failed)."""
     lanes: dict[str, dict[tuple[str, str], float]] = {"baseline": {}, "reference": {}}
     count = Counter()
-
-    def keep(r: dict) -> None:
-        count["rows"] += 1
-        count[f"rows_{r['reaction']}"] += 1
-        if r["reaction"] in lanes and r["state"] == "delivered":
-            lanes[r["reaction"]][(r["from"], r["to"])] = float(r["one_way_ms"])
-
-    status, elapsed = run_streamed(command, p.summary, keep)
-    gzip_file(p.summary)
-    gzip_file(p.measures)
-    result = {
-        "rows": count["rows"],
-        "rows_by_lane": {k.removeprefix("rows_"): v for k, v in count.items() if k != "rows"},
+    if routes.is_file():
+        with routes.open(newline="", encoding="utf-8") as f:
+            rows = csv.reader(f)
+            columns = next(rows, [])
+            at = {c: k for k, c in enumerate(columns)}
+            for r in rows:
+                reaction = r[at["reaction"]]
+                count[reaction] += 1
+                if reaction in lanes and r[at["state"]] == "delivered":
+                    lanes[reaction][(r[at["from"]], r[at["to"]])] = float(r[at["one_way_ms"]])
+    return {
+        "rows": count.total(),
+        "rows_by_lane": dict(count),
         "delivered": {lane: len(v) for lane, v in lanes.items()},
         "extra_ms": sorted(
             lanes["reference"][k] - lanes["baseline"][k]
@@ -573,9 +619,58 @@ def execute_recovery(exe: Path, out: Path, run: RecoveryRun, cities: Path, reuse
             if k in lanes["baseline"]
         ),
     }
-    p.recovery.write_text(json.dumps(result))
-    write_status(p.status, status, elapsed)
-    return run, json.loads(p.status.read_text())
+
+
+def execute_batch(exe: Path, batch_file: Path, batch: list[Work]) -> list[tuple[Work, dict]]:
+    """Runs a batch in one program (failures --batch), which shares the snapshot and each
+    instant's positions and ground links between the runs. Each run's files are dealt with as
+    soon as the program says that it is over, so its large routes file is there for a moment
+    only."""
+    runs = []
+    for work in batch:
+        p = work.paths
+        for f in (*work.kept_files(), p.summary, p.measures, p.routes, p.events):
+            f.unlink(missing_ok=True)
+        runs.append(
+            {"arguments": work.arguments(), "summary": str(p.summary), "status": str(p.status)}
+        )
+    batch_file.write_text(json.dumps(runs, indent=1) + "\n", encoding="utf-8")
+    over = set()
+    with subprocess.Popen(
+        [str(exe), "--batch", str(batch_file)], stdout=subprocess.PIPE, text=True
+    ) as process:
+        for line in process.stdout:
+            index = json.loads(line)["run"]
+            batch[index].finish()
+            over.add(index)
+    # Only a program that was stopped or crashed leaves runs undone.
+    for index, work in enumerate(batch):
+        if index not in over:
+            write_status(work.paths.status, process.returncode or 1, 0.0)
+    return [(work, json.loads(work.paths.status.read_text())) for work in batch]
+
+
+def batches_of(to_run: list[Work], jobs: int) -> list[list[Work]]:
+    """The runs in batches of one window each, in the order to start them. A batch is an equal
+    share of what is left for the jobs, within limits: large ones first, because a batch works
+    its window out once, and small ones last, so that the programs end at about the same time."""
+
+    def cost(work: Work) -> int:
+        return HAND_COST if work.by_hand else 1
+
+    windows: dict[tuple[int, int], list[Work]] = {}
+    for work in to_run:
+        windows.setdefault(work.window, []).append(work)
+    left = sum(map(cost, to_run))
+    batches = []
+    for works in sorted(windows.values(), key=lambda w: -sum(map(cost, w))):
+        while works:
+            share = min(max(left // max(jobs, 1), MIN_BATCH_COST), MAX_BATCH_COST)
+            count = max(1, round(share / cost(works[0])))
+            batches.append(works[:count])
+            left -= sum(map(cost, works[:count]))
+            works = works[count:]
+    return batches
 
 
 # ---------------------------------------------------------------------------------------
@@ -1128,10 +1223,10 @@ class Plan:
     recovery: list[RecoveryRun] = field(default_factory=list)
 
 
-def parallel(jobs: int, calls: list):
+def parallel(jobs: int, calls: list, pool_type=concurrent.futures.ThreadPoolExecutor):
     """Runs every (function, *arguments) of calls, at most jobs at a time; yields each result
     as it comes."""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+    with pool_type(max_workers=jobs) as pool:
         futures = [pool.submit(f, *a) for f, *a in calls]
         for future in concurrent.futures.as_completed(futures):
             yield future.result()
@@ -1251,7 +1346,7 @@ def main(argv: list[str]) -> int:
         ]
         write_if_changed(Paths(group_dir, run.name).failures,
                          failure_file_text(scenario.failures, comments))  # fmt: skip
-        to_run.append((execute_hand, exe, group_dir, run, cities, args.reuse))
+        to_run.append(Work(group_dir, run, cities))
 
     # After recovery: baselines for the attack and the laser plan, then the draws.
     plan.recovery = recovery_runs(groups, shares, seeds, instants)
@@ -1309,22 +1404,33 @@ def main(argv: list[str]) -> int:
         group_dir = out / run.group
         write_if_changed(Paths(group_dir, run.name).failures,
                          failure_file_text(failures, comments))  # fmt: skip
-        to_run.append((execute_recovery, exe, group_dir, run, hypatia, args.reuse))
+        to_run.append(Work(group_dir, run, hypatia))
 
     print(f"{len(plan.hand)} hand-picked runs defined, {len(plan.recovery)} after recovery; "
           f"running {len(to_run)}", flush=True)  # fmt: skip
-    for future_run, status in parallel(args.jobs, to_run):
-        print(f"{future_run.group}/{future_run.name}: exit {status['exit']} "
-              f"({status['wall_s']:.0f} s)", flush=True)  # fmt: skip
+    remaining = [w for w in to_run if not (args.reuse and w.finished())]
+    batches = batches_of(remaining, args.jobs)
+    batch_dir = out / "batches"
+    batch_dir.mkdir(exist_ok=True)
+    calls = [(execute_batch, exe, batch_dir / f"{k}.json", b) for k, b in enumerate(batches)]
+    done = len(to_run) - len(remaining)
+    # Processes, because reading the routes of the after-recovery runs keeps Python busy.
+    for results in parallel(args.jobs, calls, concurrent.futures.ProcessPoolExecutor):
+        for work, status in results:
+            print(f"{work.run.group}/{work.run.name}: exit {status['exit']} "
+                  f"({status['wall_s']:.1f} s)")  # fmt: skip
+        done += len(results)
+        print(f"{done} of {len(to_run)} runs done", flush=True)
 
     # Every run must have passed.
     statuses, summaries = {}, {}
-    for _, _, group_dir, run, _, _ in to_run:
-        p = Paths(group_dir, run.name)
+    for work in to_run:
+        run, p = work.run, work.paths
         statuses[(run.group, run.name)] = status = json.loads(p.status.read_text())
-        if isinstance(run, RecoveryRun):
+        text = ""  # A program that was stopped left runs undone, with no summary.
+        if isinstance(run, RecoveryRun) and p.summary_gz.is_file():
             text = gzip.decompress(p.summary_gz.read_bytes()).decode()
-        else:
+        elif p.summary.is_file():
             text = p.summary.read_text()
         summaries[(run.group, run.name)] = parsed = parse_summary(text)
         if run_failed(status, parsed):

@@ -279,7 +279,7 @@ void append_route_columns(std::string& line, const PreparedRun& run, const Graph
   }
 }
 
-PreparedRunOrError prepare_run(const Options& options) {
+PreparedRunOrError prepare_run(const Options& options, app::SharedInputs* shared) {
   if (auto error = check_options(options)) {
     return std::move(*error);
   }
@@ -287,7 +287,7 @@ PreparedRunOrError prepare_run(const Options& options) {
   app::InputOptions inputs = app::input_options_of(options);
   inputs.lookahead_steps =
       static_cast<std::int64_t>(position_steps_needed(settings, options.model)) - 1;
-  app::InputsOrError loaded = app::prepare_inputs(inputs);
+  app::InputsOrError loaded = app::prepare_inputs(inputs, shared);
   if (auto* error = std::get_if<std::string>(&loaded)) {
     return std::move(*error);
   }

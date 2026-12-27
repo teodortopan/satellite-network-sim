@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,6 +31,9 @@
 // steps through time (step_source.hpp does).
 
 namespace satsim::app {
+
+class SharedSteps;    // shared.hpp
+struct SharedInputs;  // shared.hpp
 
 /// Which endpoint model a run uses (Phase 2 spec 4.6, Phase 3 spec 4.2).
 enum class EndpointModel : std::uint8_t {
@@ -227,6 +231,11 @@ struct Inputs {
   GroundCounts ground{};
   /// Two per selected pair: from-to, then to-from.
   std::vector<PairDirection> directions;
+
+  /// Positions and ground links kept for other runs on the same snapshot, plan time, shells
+  /// and configuration; null for a run on its own. It changes how long a step takes and
+  /// nothing else.
+  std::shared_ptr<SharedSteps> shared_steps;
 };
 
 using InputsOrError = std::variant<Inputs, std::string>;
@@ -243,7 +252,10 @@ using InputsOrError = std::variant<Inputs, std::string>;
 /// every plane member there and plans the laser links, or reads them from options.links_file
 /// against `working` with the pattern and options.max_lasers. The steps of the run still start
 /// at options.start.
-[[nodiscard]] InputsOrError prepare_inputs(const InputOptions& options_given);
+/// `shared`, if given, keeps what other runs of the process can use again and gives what they
+/// left (shared.hpp); the inputs and the errors are the same with and without it.
+[[nodiscard]] InputsOrError prepare_inputs(const InputOptions& options_given,
+                                           SharedInputs* shared = nullptr);
 
 /// Sums one step's physical-check counts into a run's.
 void add_checks(topology::PhysicalCheckCounts& total, const topology::PhysicalCheckCounts& step);

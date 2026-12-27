@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +13,7 @@
 #include "common/csv.hpp"
 #include "common/steps.hpp"
 #include "inputs/inputs.hpp"
+#include "inputs/shared.hpp"
 #include "satsim/ground/sites.hpp"
 #include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
@@ -49,7 +52,15 @@ StepSource::StepSource(const Inputs& inputs, const InputOptions& options,
       sites_(sites_of(inputs)),
       city_count_(inputs.cities.size()),
       visibility_(sites_, inputs.working, options.mask),
-      link_states_(inputs.plan, options.limits) {}
+      link_states_(inputs.plan, options.limits) {
+  // A test's hook may change a step's positions, so its source works everything out itself.
+  if (inputs.shared_steps && !after_links_) {
+    shared_ = inputs.shared_steps.get();
+    const std::span<const ground::GroundSite> all = sites_;
+    shared_site_lists_ = {shared_->site_list(all.first(city_count_), options.mask),
+                          shared_->site_list(all.subspan(city_count_), options.mask)};
+  }
+}
 
 std::optional<std::string> StepSource::push_positions(std::int64_t step) {
   const time::UtcTime utc = time_of_step(start_, step_ns_, step);
@@ -57,7 +68,11 @@ std::optional<std::string> StepSource::push_positions(std::int64_t step) {
   if (!eop) {  // prepare_inputs checked every step and the look-ahead.
     return "no Earth-orientation values for " + format_utc_iso(utc, inputs_->fraction_digits);
   }
-  positions_.push_back(topology::positions_at(inputs_->propagators, utc, *eop, pool_));
+  if (const auto kept = shared_ != nullptr ? shared_->positions(utc, pool_) : nullptr) {
+    positions_.push_back(*kept);
+  } else {
+    positions_.push_back(topology::positions_at(inputs_->propagators, utc, *eop, pool_));
+  }
   return std::nullopt;
 }
 
@@ -67,7 +82,19 @@ void StepSource::push_full(std::size_t offset) {
   if (after_links_) {
     after_links_(positions, full.links);
   }
-  full.visible = visibility_.at(positions, pool_);
+  std::shared_ptr<const SharedSteps::Visible> cities;
+  std::shared_ptr<const SharedSteps::Visible> gateways;
+  if (shared_ != nullptr) {
+    cities = shared_->visible(positions.utc, shared_site_lists_[0], pool_);
+    gateways = shared_->visible(positions.utc, shared_site_lists_[1], pool_);
+  }
+  if (cities && gateways) {
+    full.visible.reserve(sites_.size());
+    full.visible.insert(full.visible.end(), cities->begin(), cities->end());
+    full.visible.insert(full.visible.end(), gateways->begin(), gateways->end());
+  } else {
+    full.visible = visibility_.at(positions, pool_);
+  }
   full_.push_back(std::move(full));
 }
 

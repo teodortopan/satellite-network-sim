@@ -92,8 +92,19 @@ Options of this program:
                               satellites' laser links join them into
   --help, -h                  print this text
 
+Many runs in one process:
+  failures --batch <file>     the runs of a JSON file, in order: a list of
+                              {"arguments": [...], "summary": path, "status": path}. The
+                              arguments are those of one run, as above; the run's standard
+                              output and then its standard error go to summary; status
+                              (optional) is written last: {"exit": 0, "wall_s": 1.5}. What
+                              does not depend on the failures is worked out once and shared;
+                              every file is the same as from the run on its own. A run that
+                              fails does not stop the others.
+
 Exit status: 0 on success, 1 if any check fails, 2 if the arguments or inputs are invalid
-or the output cannot be written.
+or the output cannot be written. Of a batch: 0 if every run's is 0, 1 if any run's is not,
+2 if the batch file is invalid (then nothing is run).
 )";
 
 ParsedArguments failure(std::string message) {

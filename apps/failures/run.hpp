@@ -16,6 +16,7 @@
 #include "failures/measures.hpp"
 #include "failures/reports.hpp"
 #include "failures/timeline.hpp"
+#include "inputs/shared.hpp"
 #include "inputs/step_source.hpp"
 #include "routing/engine.hpp"
 #include "routing/run.hpp"
@@ -143,8 +144,9 @@ struct FailureHooks {
 /// the failure file (failure::read_failure_schedule_file with the run's gateway names, start
 /// and step; none: an empty schedule), the timeline on the snapshot's geometry
 /// (SnapshotGeometry, build_timeline) and every fact's reports; with flooding, every fact's flood
-/// (flood_facts).
-[[nodiscard]] FailureRunOrError prepare_failure_run(const Options& options);
+/// (flood_facts). `shared` is handed on to app::prepare_inputs.
+[[nodiscard]] FailureRunOrError prepare_failure_run(const Options& options,
+                                                    app::SharedInputs* shared = nullptr);
 
 /// Steps through the run once for every lane; writes the routes CSV and, if `network` is set,
 /// the network CSV.
@@ -175,8 +177,10 @@ void write_failure_summary(const FailureRun& run, const FailureStatistics& stats
 /// The whole program, as routing_app::run_main: the routes CSV to --out (or `out` for "-"),
 /// the other CSVs where asked, the summary to `out` (to `err` when the CSV goes to `out`).
 /// Returns 0, 1 if a check fails, 2 for invalid arguments or inputs, a refused run (refused),
-/// or output that cannot be written.
+/// or output that cannot be written. `shared`, if given, keeps what other runs of the process
+/// can use again (shared.hpp); every output is the same with and without it.
 [[nodiscard]] int run_main(std::span<const std::string_view> args, std::ostream& out,
-                           std::ostream& err, const FailureHooks& hooks = {});
+                           std::ostream& err, const FailureHooks& hooks = {},
+                           app::SharedInputs* shared = nullptr);
 
 }  // namespace satsim::failures_app

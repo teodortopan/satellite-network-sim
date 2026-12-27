@@ -8,6 +8,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "common/csv.hpp"
 #include "common/steps.hpp"
 #include "inputs/inputs.hpp"
+#include "inputs/shared.hpp"
 #include "satsim/frames/sun.hpp"
 #include "satsim/ground/sites.hpp"
 #include "satsim/orbit/propagator.hpp"
@@ -59,7 +61,13 @@ SnapshotGeometry::SnapshotGeometry(const app::Inputs& inputs, const app::InputOp
       city_count_(inputs.cities.size()),
       visibility_(sites_, inputs.working, options.mask),
       cache_steps_(std::max(cache_steps, std::size_t{1})),
-      pool_(pool) {}
+      pool_(pool) {
+  if (inputs.shared_steps) {
+    const std::span<const ground::GroundSite> all = sites_;
+    shared_site_lists_ = {inputs.shared_steps->site_list(all.first(city_count_), options.mask),
+                          inputs.shared_steps->site_list(all.subspan(city_count_), options.mask)};
+  }
+}
 
 const SnapshotGeometry::Cached* SnapshotGeometry::find(std::int64_t step) {
   const auto hit = std::find_if(cache_.begin(), cache_.end(),
@@ -91,6 +99,17 @@ const SnapshotGeometry::Cached& SnapshotGeometry::cached(std::int64_t step) {
     entry->geometry.position_ecef_km.assign(inputs_->propagators.size(), std::nullopt);
     entry->geometry.city_visible.assign(city_count_, {});
     entry->geometry.gateway_visible.assign(sites_.size() - city_count_, {});
+  } else if (app::SharedSteps* shared = inputs_->shared_steps.get()) {
+    // The table covers this instant, so none of the three is null.
+    if (const auto positions = shared->positions(utc, pool_)) {
+      entry->geometry.position_ecef_km = positions->position_ecef_km;
+    }
+    if (const auto cities = shared->visible(utc, shared_site_lists_[0], pool_)) {
+      entry->geometry.city_visible = *cities;
+    }
+    if (const auto gateways = shared->visible(utc, shared_site_lists_[1], pool_)) {
+      entry->geometry.gateway_visible = *gateways;
+    }
   } else {
     topology::StepPositions positions =
         topology::positions_at(inputs_->propagators, utc, *eop, pool_);
@@ -101,9 +120,9 @@ const SnapshotGeometry::Cached& SnapshotGeometry::cached(std::int64_t step) {
     entry->geometry.gateway_visible.assign(std::make_move_iterator(split),
                                            std::make_move_iterator(visible.end()));
     entry->geometry.position_ecef_km = std::move(positions.position_ecef_km);
-    if (limits_.sun_exclusion_rad) {
-      entry->sun_direction_ecef = frames::sun_direction_ecef(utc, *eop);
-    }
+  }
+  if (eop && limits_.sun_exclusion_rad) {
+    entry->sun_direction_ecef = frames::sun_direction_ecef(utc, *eop);
   }
   if (cache_.size() >= cache_steps_) {
     cache_.erase(cache_.begin());
