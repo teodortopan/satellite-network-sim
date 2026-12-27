@@ -15,9 +15,11 @@
 
 #include "ideal.hpp"
 #include "satsim/frames/sun.hpp"
+#include "satsim/frames/teme_ecef.hpp"
 #include "satsim/orbit/element_set.hpp"
 #include "satsim/orbit/propagator.hpp"
 #include "satsim/time/civil_time.hpp"
+#include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 #include "satsim/topology/link_plan.hpp"
 #include "satsim/topology/positions.hpp"
@@ -312,6 +314,33 @@ TEST(PositionsTest, PropagatorsForPlaneMembersOnly) {
                  ideal.positions_ecef_km[i].value_or(Eigen::Vector3d::Ones()))
                     .norm(),
                 1e-9);
+    }
+  }
+}
+
+// Every step is rotated with its own instant and Earth orientation: positions_at gives, to the
+// last bit, each satellite propagated and rotated on its own.
+TEST(PositionsTest, EveryStepEqualsOneSatelliteAtATimeToTheLastBit) {
+  const satsim::constellation::testing::WalkerShell shell{
+      .planes = 2, .per_plane = 4, .phasing = 1, .epoch = kEpoch};
+  std::vector<std::optional<satsim::orbit::Propagator>> propagators;
+  for (const auto& set : satsim::constellation::testing::walker_element_sets(shell)) {
+    propagators.emplace_back(
+        std::get<satsim::orbit::Propagator>(satsim::orbit::Propagator::create(set)));
+  }
+  for (int step = 0; step < 3; ++step) {
+    const UtcTime utc =
+        satsim::constellation::testing::utc(kEpoch).plus_seconds(1.0 + (600.0 * step));
+    const satsim::time::EarthOrientation eop{.ut1_minus_utc_s = -0.07 + (0.3 * step),
+                                             .polar_x_rad = 1e-6 * (step + 1),
+                                             .polar_y_rad = -2e-6 * (step + 1)};
+    const auto positions = satsim::topology::positions_at(propagators, utc, eop);
+    for (std::size_t i = 0; i < propagators.size(); ++i) {
+      const auto state = propagators[i].value().propagate(utc);
+      const Eigen::Vector3d alone = satsim::frames::teme_to_ecef(
+          std::get<satsim::orbit::TemeState>(state).position_km, utc, eop);
+      EXPECT_TRUE(positions.position_ecef_km[i].value_or(Eigen::Vector3d::Zero()) == alone)
+          << "step " << step << ", satellite " << i;
     }
   }
 }

@@ -34,12 +34,37 @@ namespace satsim::frames {
 [[nodiscard]] Eigen::Vector3d pef_to_itrf(const Eigen::Vector3d& position_pef_km,
                                           double polar_x_rad, double polar_y_rad) noexcept;
 
-/// Rotates a TEME position into the Earth-fixed frame ITRF, in km: GMST (IAU 1982) at
-/// UT1 = utc + earth_orientation.ut1_minus_utc_s, then polar motion with the sample's
-/// x_p, y_p. `earth_orientation` is the sample for `utc` (EarthOrientationTable::at).
+/// The rotation from TEME to the Earth-fixed frame ITRF at one instant: GMST (IAU 1982) at
+/// UT1 = utc + earth_orientation.ut1_minus_utc_s, then polar motion with the sample's x_p, y_p.
+/// Nothing in it depends on the position, so one object serves every satellite of a time step
+/// and the sines and cosines are worked out once, when it is built.
 ///
 /// This is Vallado's TEME to ITRF convention (AIAA 2006-6753, Appendix C). Position only: no
 /// Earth-fixed velocity (it would need the omega x r term, and nothing needs it yet).
+class TemeToEcefRotation {
+ public:
+  /// `earth_orientation` is the sample for `utc` (EarthOrientationTable::at).
+  TemeToEcefRotation(const time::UtcTime& utc,
+                     const time::EarthOrientation& earth_orientation) noexcept;
+
+  /// The ITRF position, in km, of a TEME position at the instant given to the constructor. The
+  /// same doubles as pef_to_itrf(teme_to_pef(position, ut1), x_p, y_p).
+  [[nodiscard]] Eigen::Vector3d to_ecef(const Eigen::Vector3d& position_teme_km) const noexcept;
+
+ private:
+  TemeToEcefRotation(double gmst_rad, const time::EarthOrientation& earth_orientation) noexcept;
+
+  double cos_gmst_;
+  double sin_gmst_;
+  double cos_polar_x_;
+  double sin_polar_x_;
+  double cos_polar_y_;
+  double sin_polar_y_;
+};
+
+/// Rotates one TEME position into the Earth-fixed frame ITRF, in km: TemeToEcefRotation built
+/// for `utc` and applied once. For many positions at one instant, build the rotation once
+/// instead.
 [[nodiscard]] Eigen::Vector3d teme_to_ecef(
     const Eigen::Vector3d& position_teme_km, const time::UtcTime& utc,
     const time::EarthOrientation& earth_orientation) noexcept;
