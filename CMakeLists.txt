@@ -12,6 +12,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(SATSIM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in satsim targets" OFF)
 option(SATSIM_ENABLE_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(SATSIM_ENABLE_THREAD_SANITIZER "Build with ThreadSanitizer" OFF)
 option(SATSIM_BUILD_TESTS "Build the satsim unit tests" ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -34,6 +35,7 @@ satsim_add_third_party_library(sgp4
   INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sgp4")
 
 # One library per module. Later modules may depend on earlier ones.
+add_subdirectory(src/parallel)
 add_subdirectory(src/core)
 add_subdirectory(src/time)
 add_subdirectory(src/frames)

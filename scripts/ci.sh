@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # CI steps. Runs inside the satsim-ci Docker image, from the repo root.
-# Usage: scripts/ci.sh <format|python-lint|asan-gcc|asan-clang|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part]
+# Usage: scripts/ci.sh <format|python-lint|asan-gcc|asan-clang|tsan|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part]
 # `tidy` and `dashboard-browser` take a part, such as 1/2: that share of their files or tests,
 # so CI can spread them over machines. Without one they do everything.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <format|python-lint|asan-gcc|asan-clang|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part, such as 1/2; tidy and dashboard-browser only]" >&2
+  echo "usage: $0 <format|python-lint|asan-gcc|asan-clang|tsan|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part, such as 1/2; tidy and dashboard-browser only]" >&2
 }
 
 # Compiles go through ccache, which keeps each object file under a hash of everything that went
@@ -60,6 +60,20 @@ run_asan() {
   ASAN_OPTIONS=detect_leaks=1:strict_string_checks=1 \
     UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
     ctest --test-dir "$dir" --output-on-failure -j "$(nproc)"
+}
+
+# The code that runs on several threads, under ThreadSanitizer: the thread pool's tests, the
+# loops it shares out, and a small run of each program that takes --threads with 1, 2, 4 and 7
+# threads. Everything else is single-threaded, so only the executables that hold those tests
+# are built.
+step_tsan() {
+  local dir=build/tsan
+  CC=clang CXX=clang++ cmake --preset tsan -B "$dir"
+  cmake --build "$dir" --target satsim_parallel_tests satsim_topology_tests \
+    satsim_topology_app_tests satsim_routing_app_tests satsim_failures_app_tests
+  TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
+    ctest --test-dir "$dir" --output-on-failure --no-tests=error -j "$(nproc)" \
+    -R 'Pool|AnyNumberOfThreads'
 }
 
 step_valgrind() {
@@ -264,6 +278,7 @@ run_step() {
     python-lint) step_python_lint ;;
     asan-gcc) run_asan gcc gcc g++ ;;
     asan-clang) run_asan clang clang clang++ ;;
+    tsan) step_tsan ;;
     valgrind) step_valgrind ;;
     tidy) step_tidy ${part:+"$part"} ;;
     validate) step_validate ;;
@@ -292,8 +307,8 @@ main() {
     return
   fi
 
-  local steps=(format python-lint asan-gcc asan-clang valgrind tidy validate validate-topology
-    validate-routing validate-failures dashboard)
+  local steps=(format python-lint asan-gcc asan-clang tsan valgrind tidy validate
+    validate-topology validate-routing validate-failures dashboard)
   local failed=() s
   for s in "${steps[@]}"; do
     # Separate process so one failing step does not stop the others. (A subshell in an

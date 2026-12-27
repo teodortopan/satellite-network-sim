@@ -38,6 +38,7 @@
 #include "satsim/failure/failure_file.hpp"
 #include "satsim/failure/schedule.hpp"
 #include "satsim/network/pieces.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/routing/strategy.hpp"
 #include "satsim/topology/ground_links.hpp"
 #include "satsim/topology/link_file.hpp"
@@ -282,7 +283,8 @@ FailureRunOrError prepare_failure_run(const Options& options) {
     r.schedule = std::move(std::get<failure::FailureSchedule>(read));
   }
   const app::InputOptions inputs = app::input_options_of(r.run.options);
-  SnapshotGeometry geometry(r.run, inputs);
+  parallel::Pool pool(inputs.threads);
+  SnapshotGeometry geometry(r.run, inputs, &pool);
   r.timeline_settings = TimelineSettings{.times = options.times,
                                          .model = r.run.options.model,
                                          .hop_delay_s = r.run.options.hop_delay_s,
@@ -318,7 +320,8 @@ FailureOutcome write_failure_routes(const FailureRun& r, std::ostream& routes,
                                    .times = r.options.times,
                                    .step_count = run.time_count,
                                    .floods = &r.floods};
-  FailureLoop loop(r.timeline, routing_app::network_of(run), loop_settings, hooks.loop);
+  parallel::Pool pool(o.threads);
+  FailureLoop loop(r.timeline, routing_app::network_of(run), loop_settings, hooks.loop, &pool);
   for (std::size_t e = 0; e < loop.engine_count(); ++e) {
     stats.kinds.push_back(loop.kind(e));
   }
@@ -326,7 +329,7 @@ FailureOutcome write_failure_routes(const FailureRun& r, std::ostream& routes,
   routing_app::PreparedRun stepping = run;
   stepping.plan.links = r.timeline.links;
   app::StepSource steps(stepping, inputs, routing_app::position_steps_needed(settings, o.model),
-                        routing_app::full_steps_needed(settings), hooks.after_links);
+                        routing_app::full_steps_needed(settings), hooks.after_links, &pool);
   const SourceWorld world(steps, run.cities.size(), step_s);
   const routing_app::GraphLayout& layout = loop.engine(0).layout();
   const std::size_t city_count = run.cities.size();

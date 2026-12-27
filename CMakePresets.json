@@ -23,6 +23,17 @@
       }
     },
     {
+      "name": "tsan",
+      "inherits": "base",
+      "displayName": "RelWithDebInfo + ThreadSanitizer",
+      "description": "Compiler comes from CC/CXX.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SATSIM_ENABLE_SANITIZERS": "OFF",
+        "SATSIM_ENABLE_THREAD_SANITIZER": "ON"
+      }
+    },
+    {
       "name": "valgrind",
       "inherits": "base",
       "displayName": "RelWithDebInfo, no sanitizers (for Valgrind)",
@@ -43,6 +54,7 @@
   ],
   "buildPresets": [
     { "name": "asan", "configurePreset": "asan" },
+    { "name": "tsan", "configurePreset": "tsan" },
     { "name": "valgrind", "configurePreset": "valgrind" },
     { "name": "tidy", "configurePreset": "tidy" }
   ],
@@ -50,6 +62,11 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
       "output": { "outputOnFailure": true }
     },
     {

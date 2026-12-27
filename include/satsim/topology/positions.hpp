@@ -9,6 +9,7 @@
 #include "satsim/constellation/classification.hpp"
 #include "satsim/orbit/element_set.hpp"
 #include "satsim/orbit/propagator.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 
@@ -55,8 +56,9 @@ struct StepPositions {
 /// Propagates every satellite that has a propagator to `utc` (SGP4, TEME) and rotates it to
 /// ITRF with `earth_orientation` (the sample for `utc`): the same doubles as
 /// frames::teme_to_ecef, with the step's rotation built once (frames::TemeToEcefRotation).
+/// `pool`, if given, shares the satellites among its threads; the result is the same.
 [[nodiscard]] StepPositions positions_at(
     std::span<const std::optional<orbit::Propagator>> propagators, const time::UtcTime& utc,
-    const time::EarthOrientation& earth_orientation);
+    const time::EarthOrientation& earth_orientation, parallel::Pool* pool = nullptr);
 
 }  // namespace satsim::topology

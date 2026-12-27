@@ -43,7 +43,7 @@ constexpr std::string_view kUsage =
                 [--serving <highest-elevation>]
                 [--min-elevation-deg <deg> | --max-ground-range-km <km>]
                 [--links-file <file> [--max-lasers <n>]] [--links-out <file>]
-                [--plan-time <UTC>]
+                [--plan-time <UTC>] [--threads <n>]
 
 Builds the Starlink network at each time step of a saved snapshot (shells and planes,
 laser links, ground links) and writes, for every city pair in both directions, the one-way
@@ -95,6 +95,8 @@ for physical possibility (spec 6.1).
   --links-out <file>          write the laser links used to this file, in the same format
   --plan-time <UTC>           reference time of the shells, planes and laser plan, same
                               format as --start, before or after it (default: --start)
+  --threads <n>               threads that share the work of each step, 1 to 256 (default 1);
+                              the output is the same with any number
   --help, -h                  print this text
 
 Each satellite uses its supplemental element set if there is one, else its standard one.
@@ -137,6 +139,7 @@ enum Option : std::uint8_t {
   kMaxLasers,
   kLinksOut,
   kPlanTime,
+  kThreads,
   kOptionCount
 };
 constexpr std::array<std::string_view, kOptionCount> kOptionNames = {"--snapshot",
@@ -162,7 +165,8 @@ constexpr std::array<std::string_view, kOptionCount> kOptionNames = {"--snapshot
                                                                      "--links-file",
                                                                      "--max-lasers",
                                                                      "--links-out",
-                                                                     "--plan-time"};
+                                                                     "--plan-time",
+                                                                     "--threads"};
 
 }  // namespace
 

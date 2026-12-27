@@ -10,6 +10,7 @@
 
 #include "inputs/inputs.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 #include "satsim/topology/ground_links.hpp"
@@ -69,9 +70,10 @@ class Geometry {
 /// only a step beyond them) has no positions and no ground links, and error() names it.
 class SnapshotGeometry final : public Geometry {
  public:
-  /// `inputs` must outlive the geometry. cache_steps >= 1 (raised to 1).
+  /// `inputs` must outlive the geometry, and so must `pool`, if given: it shares the work of
+  /// at() among its threads, with the same result. cache_steps >= 1 (raised to 1).
   SnapshotGeometry(const app::Inputs& inputs, const app::InputOptions& options,
-                   std::size_t cache_steps = 4);
+                   parallel::Pool* pool = nullptr, std::size_t cache_steps = 4);
 
   [[nodiscard]] const StepGeometry& at(std::int64_t step) override;
   [[nodiscard]] topology::LinkState link_state(std::int64_t step, std::size_t a,
@@ -103,6 +105,7 @@ class SnapshotGeometry final : public Geometry {
   std::size_t city_count_;
   topology::GroundVisibility visibility_;
   std::size_t cache_steps_;
+  parallel::Pool* pool_;
   /// Most recently used last.
   std::vector<std::unique_ptr<Cached>> cache_;
   std::optional<std::string> error_;

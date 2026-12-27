@@ -44,7 +44,7 @@ constexpr std::string_view kUsage =
                 [--fibre-factor <x>] [--high-latitude-mask <on|off>]
                 [--min-elevation-deg <deg> | --max-ground-range-km <km>]
                 [--links-file <file> [--max-lasers <n>]] [--links-out <file>]
-                [--plan-time <UTC>]
+                [--plan-time <UTC>] [--threads <n>]
 
 Follows the route of every city pair through time as the routing program does
 (docs/phase-3-routing.md 4.8), while satellites, laser links and gateways fail at the instants
@@ -60,7 +60,7 @@ Options of the routing program, with the same meaning (see routing --help):
   --hop-delay-ms, --directions, --drops-out (the baseline's drop events), --shells,
   --shells-file, --roles, --range-cap-km, --sun-exclusion-deg, --fibre-factor,
   --high-latitude-mask, --min-elevation-deg, --max-ground-range-km, --links-file,
-  --max-lasers, --links-out, --plan-time
+  --max-lasers, --links-out, --plan-time, --threads
   Refused here: --lock-on-s other than 0 (--acquisition-s is this program's lock-on) and
   --serving with-route (the reaction modes share one dish per city).
 

@@ -12,6 +12,7 @@
 #include "common/steps.hpp"
 #include "inputs/inputs.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/time/earth_orientation.hpp"
 #include "satsim/time/utc_time.hpp"
 #include "satsim/topology/ground_links.hpp"
@@ -36,13 +37,15 @@ std::vector<ground::GroundSite> sites_of(const Inputs& inputs) {
 }  // namespace
 
 StepSource::StepSource(const Inputs& inputs, const InputOptions& options,
-                       std::size_t position_window, std::size_t full_window, AfterLinks after_links)
+                       std::size_t position_window, std::size_t full_window, AfterLinks after_links,
+                       parallel::Pool* pool)
     : inputs_(&inputs),
       start_(options.start),
       step_ns_(options.step_ns),
       position_window_(std::max({position_window, full_window, std::size_t{1}})),
       full_window_(std::max(full_window, std::size_t{1})),
       after_links_(std::move(after_links)),
+      pool_(pool),
       sites_(sites_of(inputs)),
       city_count_(inputs.cities.size()),
       visibility_(sites_, inputs.working, options.mask),
@@ -54,7 +57,7 @@ std::optional<std::string> StepSource::push_positions(std::int64_t step) {
   if (!eop) {  // prepare_inputs checked every step and the look-ahead.
     return "no Earth-orientation values for " + format_utc_iso(utc, inputs_->fraction_digits);
   }
-  positions_.push_back(topology::positions_at(inputs_->propagators, utc, *eop));
+  positions_.push_back(topology::positions_at(inputs_->propagators, utc, *eop, pool_));
   return std::nullopt;
 }
 
@@ -64,7 +67,7 @@ void StepSource::push_full(std::size_t offset) {
   if (after_links_) {
     after_links_(positions, full.links);
   }
-  full.visible = visibility_.at(positions);
+  full.visible = visibility_.at(positions, pool_);
   full_.push_back(std::move(full));
 }
 

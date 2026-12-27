@@ -9,7 +9,7 @@ satsim_add_library(failures_app
     measures.cpp reports.cpp arguments.cpp run.cpp
   DEPS satsim::routing_app satsim::app_inputs satsim::app_common satsim::failure satsim::network
     satsim::routing satsim::topology satsim::constellation satsim::ground satsim::orbit
-    satsim::frames satsim::time)
+    satsim::frames satsim::parallel satsim::time)
 # Headers are included as "failures/timeline.hpp".
 target_include_directories(satsim_failures_app PUBLIC "${PROJECT_SOURCE_DIR}/apps")
 target_link_libraries(satsim_failures_app PRIVATE satsim::core)

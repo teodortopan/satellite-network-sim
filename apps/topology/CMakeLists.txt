@@ -4,7 +4,7 @@
 satsim_add_library(topology_app
   SOURCES arguments.cpp endpoints.cpp run.cpp
   DEPS satsim::app_inputs satsim::app_common satsim::topology satsim::network satsim::constellation
-    satsim::ground satsim::orbit satsim::time)
+    satsim::ground satsim::orbit satsim::parallel satsim::time)
 # Headers are included as "topology/run.hpp".
 target_include_directories(satsim_topology_app PUBLIC "${PROJECT_SOURCE_DIR}/apps")
 target_link_libraries(satsim_topology_app PRIVATE satsim::core)

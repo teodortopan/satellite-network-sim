@@ -16,6 +16,7 @@
 #include "satsim/constellation/classification.hpp"
 #include "satsim/frames/wgs84.hpp"
 #include "satsim/ground/sites.hpp"
+#include "satsim/parallel/pool.hpp"
 #include "satsim/topology/geometry.hpp"
 #include "satsim/topology/positions.hpp"
 
@@ -35,6 +36,9 @@ constexpr double kQuickTestSlackRad = 1e-6;
 
 // Extra room on the z window for the bound below, km.
 constexpr double kWindowMarginKm = 50.0;
+
+// Sites one thread takes at a time.
+constexpr std::size_t kSitesPerRange = 4;
 
 // An upper bound on the slant range from any site on the ellipsoid to a satellite at most
 // `max_radius_km` from the centre at a (geodetic) elevation of at least `min_mask_rad`. In
@@ -96,8 +100,8 @@ std::optional<double> GroundVisibility::mask_rad(std::size_t site, std::size_t s
   return std::isnan(mask) ? std::nullopt : std::optional<double>(mask);
 }
 
-std::vector<std::vector<VisibleSatellite>> GroundVisibility::at(
-    const StepPositions& positions) const {
+std::vector<std::vector<VisibleSatellite>> GroundVisibility::at(const StepPositions& positions,
+                                                                parallel::Pool* pool) const {
   // Plane members with a position, sorted by z.
   struct Placed {
     double z_km;
@@ -122,7 +126,7 @@ std::vector<std::vector<VisibleSatellite>> GroundVisibility::at(
 
   const std::optional<double>& max_range_km = mask_settings_.max_ground_range_km;
   std::vector<std::vector<VisibleSatellite>> visible(sites_.size());
-  for (std::size_t site = 0; site < sites_.size(); ++site) {
+  const auto look_from = [&](std::size_t site) {
     const SiteGeometry& g = sites_[site];
     // |dz| <= |d|, so the slant range bounds the window.
     const double window_km = max_range_km ? *max_range_km + kWindowMarginKm
@@ -155,7 +159,13 @@ std::vector<std::vector<VisibleSatellite>> GroundVisibility::at(
     std::ranges::sort(out, [](const VisibleSatellite& a, const VisibleSatellite& b) {
       return a.satellite < b.satellite;
     });
-  }
+  };
+  const auto look_from_range = [&](std::size_t begin, std::size_t end) {
+    for (std::size_t site = begin; site < end; ++site) {
+      look_from(site);
+    }
+  };
+  parallel::for_ranges(pool, sites_.size(), kSitesPerRange, look_from_range);
   return visible;
 }
 

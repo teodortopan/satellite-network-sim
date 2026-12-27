@@ -20,7 +20,8 @@ glossary of every orbital term used here.
 
 - **`scripts/check.sh` is the single check command.** It builds the Docker
   image in `docker/Dockerfile` and runs every CI step inside it: C++ format,
-  Python lint, ASan + UBSan tests with GCC and with Clang, Valgrind,
+  Python lint, ASan + UBSan tests with GCC and with Clang, `tsan` (ThreadSanitizer on the
+  tests that use several threads), Valgrind,
   clang-tidy, `validate` (the `propagate` program against Skyfield on the
   committed snapshot), `validate-topology` (the `topology` program against an
   independent Python model on Hypatia's ideal shell), `validate-routing` (the
@@ -35,13 +36,15 @@ glossary of every orbital term used here.
   Exit 0 only if all pass.
   It needs only Docker on the host.
 - `scripts/check.sh <step>` runs one step (`format`, `python-lint`,
-  `asan-gcc`, `asan-clang`, `valgrind`, `tidy`, `validate`, `validate-topology`,
-  `validate-routing`, `validate-failures`, `dashboard`).
+  `asan-gcc`, `asan-clang`, `tsan`, `valgrind`, `tidy`, `validate`,
+  `validate-topology`, `validate-routing`, `validate-failures`, `dashboard`).
   Measured in a cloud session (x86-64, 4 cores, 2026-11-23): the full check takes
   about 16 minutes once the build trees exist, and longer on a session's first run,
   which compiles everything. clang-tidy is the longest step (about 8 minutes when
   the cores are shared with other work); the 805 sanitizer tests take under a minute
   with either compiler. Prefer `asan-clang` while iterating.
+- `topology`, `routing` and `failures` take `--threads N` (default 1): the threads share the
+  work of each step, and every output is byte-identical with any number.
 - `python/compare_spacex.py` (against SpaceX's trajectory files) and
   `python/plot_phase1.py` (the report's plots) are run by hand; the exact
   commands are in `docs/phase-1-results.md`. The same goes for Phase 2:
@@ -85,6 +88,7 @@ glossary of every orbital term used here.
 
 | Directory | Module |
 |---|---|
+| `include/satsim/parallel/`, `src/parallel/` | A thread pool that shares out a loop; serial in the WebAssembly build |
 | `include/satsim/core/`, `src/core/` | Angle conversions |
 | `include/satsim/time/`, `src/time/` | `UtcTime` (two-part Julian date), GMST, UT1 and TT, the IERS Earth-orientation table |
 | `include/satsim/frames/`, `src/frames/` | TEME to ITRF, TEME to J2000 (IAU-76/FK5), WGS-84 geodetic |
@@ -113,10 +117,12 @@ glossary of every orbital term used here.
 | `data/lens/<date>/` | Checksums of the LENS dish ping files (the files are not in git) |
 | `docs/` | Per phase: the spec (`phase-N-<name>.md`), the report (`phase-N-results.md`), its data and plots; `ci.md` |
 
+`parallel` is the lowest module: it depends on nothing, and any module may use it.
 Later modules may depend on earlier ones (core, time, frames, orbit,
 constellation, ground, topology), never the reverse. `failure` may depend on
 `topology` and the modules before it. `network` depends on nothing else, and
 `routing` only on `network`.
+A pool is passed as an argument by the program that made it; there is no global one.
 
 ## Conventions
 

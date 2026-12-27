@@ -286,6 +286,18 @@ TEST(TopologyArgumentsTest, LinkFileAndMaskOverrideRejections) {
             "--max-lasers applies only to --links-file");
 }
 
+// --threads (shared with the routing and failures programs): 1 without it.
+TEST(TopologyArgumentsTest, Threads) {
+  EXPECT_EQ(options_of(parse_with({})).threads, 1U);
+  EXPECT_EQ(options_of(parse_with({"--threads", "1"})).threads, 1U);
+  EXPECT_EQ(options_of(parse_with({"--threads", "256"})).threads, 256U);
+  for (const std::string_view bad :
+       {"0", "-1", "+3", "257", "4.0", "x", " 3", "3 ", "", "99999999999999999999999"}) {
+    EXPECT_EQ(error_of(parse_with({"--threads", bad})),
+              "--threads \"" + std::string(bad) + "\" is not a whole number from 1 to 256");
+  }
+}
+
 // --plan-time (shared with the routing program): any existing UTC time, before or after the
 // start; without it, none (the start is the plan time).
 TEST(TopologyArgumentsTest, PlanTime) {

@@ -93,6 +93,14 @@ TEST(RoutingArgumentsTest, RequiredOnlyGivesTheDefaults) {
   EXPECT_FALSE(o.mask.max_ground_range_km.has_value());
 }
 
+// --threads is the shared option (its rejections are the topology program's tests).
+TEST(RoutingArgumentsTest, Threads) {
+  EXPECT_EQ(options_of(parse_with({})).threads, 1U);
+  EXPECT_EQ(options_of(parse_with({"--threads", "4"})).threads, 4U);
+  EXPECT_EQ(error_of(parse_with({"--threads", "0"})),
+            "--threads \"0\" is not a whole number from 1 to 256");
+}
+
 TEST(RoutingArgumentsTest, EveryOption) {
   const auto o = options_of(parse_with({"--planner",
                                         "whole-interval",

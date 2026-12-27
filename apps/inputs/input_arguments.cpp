@@ -29,6 +29,20 @@ namespace {
 // guard.
 constexpr std::size_t kMaxLasersLimit = 1000;
 
+// The largest --threads accepted, a typo guard too: more than any computer this runs on has cores.
+constexpr std::size_t kMaxThreads = 256;
+
+// A whole number from 1 to `most`, in digits only.
+std::optional<std::size_t> parse_count(std::string_view text, std::size_t most) noexcept {
+  std::size_t count = 0;
+  const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), count);
+  if (text.empty() || text.front() < '0' || text.front() > '9' || ec != std::errc() ||
+      end != text.data() + text.size() || count < 1 || count > most) {
+    return std::nullopt;
+  }
+  return count;
+}
+
 std::optional<RoleFilter> parse_roles(std::string_view text) noexcept {
   for (const RoleFilter roles : {RoleFilter::kStudy, RoleFilter::kValidation, RoleFilter::kAll}) {
     if (text == name_of(roles)) {
@@ -224,16 +238,21 @@ std::variant<InputOptions, std::string> parse_input_options(const OptionLookup& 
     options.links_file = std::filesystem::path(*path);
   }
   if (const auto text = value_of("--max-lasers")) {
-    std::size_t count = 0;
-    const auto [end, ec] = std::from_chars(text->data(), text->data() + text->size(), count);
-    if (text->empty() || text->front() < '0' || text->front() > '9' || ec != std::errc() ||
-        end != text->data() + text->size() || count < 1 || count > kMaxLasersLimit) {
+    const std::optional<std::size_t> count = parse_count(*text, kMaxLasersLimit);
+    if (!count) {
       return "--max-lasers " + quote(*text) + " is not a whole number from 1 to 1000";
     }
     if (!options.links_file) {
       return std::string("--max-lasers applies only to --links-file");
     }
     options.max_lasers = count;
+  }
+  if (const auto text = value_of("--threads")) {
+    const std::optional<std::size_t> count = parse_count(*text, kMaxThreads);
+    if (!count) {
+      return "--threads " + quote(*text) + " is not a whole number from 1 to 256";
+    }
+    options.threads = *count;
   }
   return options;
 }
