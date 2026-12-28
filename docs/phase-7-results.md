@@ -78,15 +78,15 @@ The 2.7 h of before is the time of every run added up (10.9 h) and shared among 
 sum is now 5.0 h, so 1.25 h, or 46%. From start to finish, with the baselines and the summaries,
 it took 1 h 26 min; that was not timed before.
 
-Compared with the committed `docs/phase-4-data/`, every value is the same but the run times and
+Compared with `docs/phase-4-data/` as it was, every value is the same but the run times and
 95 rows of `measures.csv` (of 6,198). All 95 are a customer's path under `flooding` after a whole
 region fails. In 92 of them the time without a route differs by less than a billionth of a
 second, and in three by 0.01 s. Phase 7 did not cause it: `7d15c40` gives the new values in all
-95. The committed rows come from the program as it was before `9997291`, a fix to when a dish
-starts its detection clock: built from the commit before that fix, it gives the committed values
+95. The earlier rows come from the program as it was before `9997291`, a fix to when a dish
+starts its detection clock: built from the commit before that fix, it gives the earlier values
 in all 95. The fix was made just before the results were committed, and these rows were not made
 again after it. No number quoted in the Phase 4 report changes, and its 15 plots drawn from either
-set are the same picture. The committed files were left as they are.
+set are the same picture. `measures.csv` now holds the new rows.
 
 ## Checks
 
