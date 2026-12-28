@@ -3,7 +3,7 @@
 The page is for someone who has never seen the project. It shows one thing at a time and says
 **why** it is so. The owner approved a clickable mockup of the landing page and of two tours
 on 2026-12-27; this file is what was approved, written down, and the three other tours in the
-same manner. It replaces sections 4 and 5 of
+same manner. The owner approved all the words on 2026-12-28. It replaces sections 4 and 5 of
 [phase-6-playground.md](phase-6-playground.md) (the page's layout and its colours) where the
 two differ. The engine, the data check and the engine check stay as they are.
 
