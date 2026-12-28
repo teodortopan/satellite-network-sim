@@ -516,3 +516,29 @@ Which satellite does a dish use?
 - **Why:** That's the look asked for.
 
 - **Tradeoff:** Lines and dots are told apart by dashes, width and shape, which is harder to read at a glance than colour.
+
+## Phase 7: A Faster, Clearer Page
+
+### 1. Which Planner Does the Landing Page Use?
+
+The landing page took over from "Try it": it is where a visitor picks two places. A planner works out the routes again every 15 seconds. The two here differ in what they look at when they do.
+
+- **Options:** `start`, which picks routes from the positions at the start of each 15 seconds, or `whole-interval`, which uses only links predicted to stay up until the next round.
+
+- **Chosen:** `whole-interval`.
+
+- **Why:** With `start`, a route often breaks between two rounds, and a visitor sees "no connection" again and again. On New York to London over 10 minutes that was 202 to 220 of 1,202 rows, against none with `whole-interval`.
+
+- **Tradeoff:** It assumes the orbit predictions are exact, which the page says. The route story keeps `start`, because comparing planners is part of what it shows.
+
+### 2. An Accent Colour?
+
+This changes Phase 6, decision 3 (strict black, white and greys).
+
+- **Options:** Stay with black, white and greys, or add one accent colour.
+
+- **Chosen:** One accent colour, on the landing page and the tours. The data pages stay black, white and greys.
+
+- **Why:** It shows at a glance which part of the picture the words are about.
+
+- **Tradeoff:** The look is no longer strictly without colour. Nothing depends on the accent alone: the active path is also the thickest line, and a failure is a white cross with its name.
