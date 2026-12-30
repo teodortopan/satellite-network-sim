@@ -38,7 +38,8 @@ glossary of every orbital term used here.
 - `scripts/check.sh <step>` runs one step (`format`, `python-lint`,
   `asan-gcc`, `asan-clang`, `tsan`, `valgrind`, `tidy`, `validate`,
   `validate-topology`, `validate-routing`, `validate-failures`, `dashboard`, or its two halves
-  `dashboard-build` and `dashboard-browser`). `tidy 1/2` and `dashboard-browser 1/2` do half of
+  `dashboard-build` and `dashboard-browser`; `dashboard-page` makes only what the browser test
+  reads). `tidy 1/2` and `dashboard-browser 1/2` do half of
   the files or tests. Compiles are kept in `build/ccache`.
   Measured in a cloud session (x86-64, 4 cores, 2026-12-27): the full check takes
   about 35 minutes after a change to the engine. The browser test is the longest step (about

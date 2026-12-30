@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # CI steps. Runs inside the satsim-ci Docker image, from the repo root.
-# Usage: scripts/ci.sh <format|python-lint|asan-gcc|asan-clang|tsan|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part]
+# Usage: scripts/ci.sh <format|python-lint|asan-gcc|asan-clang|tsan|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-page|dashboard-build|dashboard-browser|dashboard-site|all> [part]
 # `tidy` and `dashboard-browser` take a part, such as 1/2: that share of their files or tests,
 # so CI can spread them over machines. Without one they do everything.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <format|python-lint|asan-gcc|asan-clang|tsan|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-build|dashboard-browser|dashboard-site|all> [part, such as 1/2; tidy and dashboard-browser only]" >&2
+  echo "usage: $0 <format|python-lint|asan-gcc|asan-clang|tsan|valgrind|tidy|validate|validate-topology|validate-routing|validate-failures|dashboard|dashboard-page|dashboard-build|dashboard-browser|dashboard-site|all> [part, such as 1/2; tidy and dashboard-browser only]" >&2
 }
 
 # Compiles go through ccache, which keeps each object file under a hash of everything that went
@@ -214,6 +214,21 @@ install_dashboard_packages() {
   (cd dashboard && npm ci --no-audit --no-fund)
 }
 
+# The small export of real engine runs into dashboard/public/data, and the programs it needs.
+build_small_export() {
+  build_export_programs "$1"
+  build_wasm_engine
+  python3 python/export_dashboard.py --small --bin "$1/bin" --engine build/wasm/bin
+}
+
+# What the browser test reads and no more: the engine's files in results/dashboard/small and the
+# built page. Nothing is checked here; dashboard-build makes the same and checks it.
+step_dashboard_page() {
+  build_small_export build/validate
+  install_dashboard_packages
+  (cd dashboard && npm run build)
+}
+
 # The dashboard (docs/phase-5-dashboard.md 6): the small export of real engine runs into
 # dashboard/public/data (it replaces whatever export was there), with the routing program in
 # WebAssembly and its inputs; the data check that compares every exported number with the
@@ -223,17 +238,15 @@ install_dashboard_packages() {
 # tests and build. Only `npm ci` needs the network.
 step_dashboard_build() {
   local dir=build/validate
-  build_export_programs "$dir"
-  build_wasm_engine
-  python3 python/export_dashboard.py --small --bin "$dir/bin" --engine build/wasm/bin
+  build_small_export "$dir"
   python3 python/check_dashboard_data.py --engine build/wasm/bin
   install_dashboard_packages
   node dashboard/scripts/check-engine.ts --routing "$dir/bin/routing"
   (cd dashboard && npm run typecheck && npm run lint && npm test && npm run build)
 }
 
-# The browser test of the page dashboard-build left in dashboard/dist, against the engine's
-# CSV files in results/dashboard/small.
+# The browser test of the page dashboard-page or dashboard-build left in dashboard/dist, against
+# the engine's files in results/dashboard/small.
 browser_tests() {
   (cd dashboard && npm run e2e -- --trace off --shard="${1:-1/1}")
 }
@@ -286,6 +299,7 @@ run_step() {
     validate-routing) step_validate_routing ;;
     validate-failures) step_validate_failures ;;
     dashboard) step_dashboard ;;
+    dashboard-page) step_dashboard_page ;;
     dashboard-build) step_dashboard_build ;;
     dashboard-browser) step_dashboard_browser ${part:+"$part"} ;;
     dashboard-site) step_dashboard_site ;;
