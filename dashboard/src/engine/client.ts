@@ -96,6 +96,9 @@ export class EngineClient {
     const result = new Promise<EngineResult>((resolve, reject) => {
       this.pending = { id, resolve, reject, ...events };
     });
+    // The caller gets this promise only after the download, so a run cancelled before that would
+    // be reported as an error nobody caught. The caller still gets the rejection.
+    result.catch(() => undefined);
     try {
       const init = await this.load((fraction) => {
         if (this.pending?.id === id) onProgress('loading', fraction);
