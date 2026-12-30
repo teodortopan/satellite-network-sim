@@ -16,11 +16,11 @@ session (x86-64, 4 cores at 2.1 GHz, Chromium without a graphics card), on the s
 | Two-hour route run, 4 cores | 210 s | 100 s or less | **83 s** (one core: 154 s) |
 | "A whole region fails" run, one core | 19.7 s | 13 s or less | **12.6 s** |
 | Phase 4's full set of runs, 4 cores | about 2.7 h | half or less | **1.25 h** (1 h 26 min from start to finish) |
-| CI on a push, caches warm | 9.6 min | 6 min or less | **6 min 5 s**, a narrow miss |
+| CI on a push, caches warm | 9.6 min | 6 min or less | **6.1 to 6.5 min** over three runs, a narrow miss |
 
 "Before" is `main` at `7d15c40`. The region run's was measured again next to the new one (the
-plan had 18.6 s). CI's time is that of the pull request's run on `55fac7c` (2026-12-30); the run
-before it took 6 min 17 s. Its longest job is the first quarter of the browser tests, and most of
+plan had 18.6 s). CI's time is that of three runs of the pull request on 2026-12-30: 6 min 17 s,
+6 min 5 s and 6 min 29 s. The longest job is the first quarter of the browser tests, and most of
 that is the colour test, which waits at every step of every tour until the camera stands still.
 With less motion it would be quicker, but then the moving dots would go unchecked.
 
