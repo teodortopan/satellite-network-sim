@@ -36,11 +36,12 @@ compile everything again.
 
 Each step is a job of its own on its own machine, with three exceptions:
 
-- **`tidy` is two jobs**, `tidy 1/2` and `tidy 2/2`. The parts take every second file of the
-  sorted list, so together they are every file once.
-- **The dashboard is three jobs.** `dashboard-build` does everything up to the built page and
-  hands over the page and the engine's CSV files (without the 1.4 GB of positions that only the
-  data check reads). `dashboard-browser 1/2` and `2/2` then share out the browser tests.
+- **`tidy` is three jobs**, `tidy 1/3` to `3/3`. The parts take every third file of the sorted
+  list, so together they are every file once.
+- **The dashboard is five jobs.** `dashboard-build` does everything up to the built page.
+  `dashboard-browser 1/4` to `4/4` share out the browser tests. Each makes the page and the
+  engine's files itself first (`dashboard-page`, about a minute with the compiled files of the
+  last run), so none waits for another job and no file can be missing from a hand-over.
 - **`asan` is two jobs**, one per compiler.
 
 `build/ccache` is kept between runs, one for each job that compiles, under a hash of the C++
@@ -170,7 +171,8 @@ inputs, the place list) into `dashboard/public/data/`, and runs the data check o
 installs the page's packages from `dashboard/package-lock.json` (`npm ci`, the only part that
 needs the network), runs the engine check, and runs the type check, the lint, the unit tests,
 the build and the browser test. `dashboard-build` is the step without the browser test, and
-`dashboard-browser` the browser test alone, on the page and CSV files the first one left.
+`dashboard-browser` the browser test alone, on the page and the engine's files the first one
+left. `dashboard-page` makes just those, without checking them.
 Measured in a cloud session (4 cores, 2026-11-23, before the
 WebAssembly build and the Phase 6 tests): 2 minutes 28 seconds once the programs are built.
 

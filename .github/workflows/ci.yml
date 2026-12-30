@@ -130,7 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/2, 2/2]
+        part: [1/3, 2/3, 3/3]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -258,24 +258,15 @@ jobs:
           restore-keys: ccache-dashboard-${{ hashFiles('docker/Dockerfile') }}-
       # The network is needed once, for `npm ci`.
       - run: docker run --rm -v "$PWD":/work -w /work satsim-ci scripts/ci.sh dashboard-build
-      # What the browser test reads: the built page and the engine's CSV files, without the
-      # 1.4 GB of positions only the data check needs.
-      - uses: actions/cache/save@v5
-        with:
-          path: |
-            dashboard/dist
-            results/dashboard/small/*.csv
-            !results/dashboard/small/positions*.csv
-          key: dashboard-page-${{ github.run_id }}
 
+  # Each part makes its own page and engine files, so none waits for the dashboard job.
   dashboard-browser:
-    needs: dashboard
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [1/2, 2/2]
+        part: [1/4, 2/4, 3/4, 4/4]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -287,13 +278,12 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The dashboard job's object files: the programs are the same, and it alone saves them.
       - uses: actions/cache/restore@v5
         with:
-          path: |
-            dashboard/dist
-            results/dashboard/small/*.csv
-            !results/dashboard/small/positions*.csv
-          key: dashboard-page-${{ github.run_id }}
-          fail-on-cache-miss: true
-      # The network is needed once, for `npm ci`.
+          path: build/ccache
+          key: ccache-dashboard-${{ hashFiles('docker/Dockerfile') }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'include/**', 'src/**', 'apps/**', 'tests/**', 'third_party/**') }}
+          restore-keys: ccache-dashboard-${{ hashFiles('docker/Dockerfile') }}-
+      # The network is needed only for `npm ci`.
+      - run: docker run --rm -v "$PWD":/work -w /work satsim-ci scripts/ci.sh dashboard-page
       - run: docker run --rm -v "$PWD":/work -w /work satsim-ci scripts/ci.sh dashboard-browser ${{ matrix.part }}
