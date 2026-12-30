@@ -19,7 +19,7 @@ const LINK_CAPACITY = 2 * 24_000;
 const MARK_CAPACITY = 1200;
 /** Seconds after which the camera is about there: it covers 63% of the way in this time. */
 const GLIDE_S = 0.3;
-/** A press and release closer than this and this quick is a click, not a turn. */
+/** A press that never moves further than this from where it began, and this quick, is a click, not a turn. */
 const CLICK_PX = 6;
 const CLICK_MS = 700;
 
@@ -199,20 +199,27 @@ export class Scene {
   /** Calls `onPick` with the place on the Earth under a click or tap. */
   onPick(onPick: (at: { lat_deg: number; lon_deg: number; x: number; y: number }) => void): () => void {
     let down: { x: number; y: number; at: number } | null = null;
+    const strayed = (e: PointerEvent, d: { x: number; y: number }): boolean => Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_PX;
     const press = (e: PointerEvent): void => {
       down = e.isPrimary ? { x: e.clientX, y: e.clientY, at: performance.now() } : null;
+    };
+    // Out and back is a turn too, so the whole way counts, not only its two ends.
+    const move = (e: PointerEvent): void => {
+      if (down !== null && e.isPrimary && strayed(e, down)) down = null;
     };
     const release = (e: PointerEvent): void => {
       const d = down;
       down = null;
-      if (d === null || Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_PX || performance.now() - d.at > CLICK_MS) return;
+      if (d === null || strayed(e, d) || performance.now() - d.at > CLICK_MS) return;
       const at = this.stage.pick(e.clientX, e.clientY);
       if (at !== null) onPick({ ...at, x: e.clientX, y: e.clientY });
     };
     this.element.addEventListener('pointerdown', press);
+    this.element.addEventListener('pointermove', move);
     this.element.addEventListener('pointerup', release);
     return () => {
       this.element.removeEventListener('pointerdown', press);
+      this.element.removeEventListener('pointermove', move);
       this.element.removeEventListener('pointerup', release);
     };
   }

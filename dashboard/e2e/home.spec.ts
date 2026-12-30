@@ -240,6 +240,30 @@ test('a box that was just used takes a new name in place of the old one', async 
   await expect(input).toHaveValue('Syd');
 });
 
+test('a quick drag that ends where it began turns the globe and offers no place', async ({ page }) => {
+  // The fault: only the press and the release were compared, so on a fast machine a drag there
+  // and back counted as a click. The events are sent in one go, so no machine is too slow for it.
+  await open(page, 'explore');
+  await pause(page);
+  const gesture = (away: number): Promise<void> =>
+    page.locator('.globe-box').evaluate((box, dx) => {
+      const r = box.getBoundingClientRect();
+      const send = (type: string, x: number): void => {
+        box.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 1, clientX: x, clientY: r.top + r.height / 2 }));
+      };
+      const middle = r.left + r.width / 2;
+      send('pointerdown', middle);
+      send('pointermove', middle + dx);
+      send('pointermove', middle);
+      send('pointerup', middle);
+    }, away);
+  await gesture(90);
+  await expect(page.locator('.picker')).toBeHidden();
+  // A hand that shakes by a few pixels still clicks.
+  await gesture(3);
+  await expect(page.locator('.picker')).toBeVisible();
+});
+
 test('a click on the globe offers the place under it, as the start or the end', async ({ page }) => {
   await open(page, 'explore');
   await pause(page);
