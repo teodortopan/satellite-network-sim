@@ -16,11 +16,13 @@ session (x86-64, 4 cores at 2.1 GHz, Chromium without a graphics card), on the s
 | Two-hour route run, 4 cores | 210 s | 100 s or less | **83 s** (one core: 154 s) |
 | "A whole region fails" run, one core | 19.7 s | 13 s or less | **12.6 s** |
 | Phase 4's full set of runs, 4 cores | about 2.7 h | half or less | **1.25 h** (1 h 26 min from start to finish) |
-| CI on a push, caches warm | 9.6 min | 6 min or less | **not measured** |
+| CI on a push, caches warm | 9.6 min | 6 min or less | **6 min 5 s**, a narrow miss |
 
 "Before" is `main` at `7d15c40`. The region run's was measured again next to the new one (the
-plan had 18.6 s). CI runs on GitHub only for a pull request or a push to `main`, and neither has
-happened yet, so its row stays open.
+plan had 18.6 s). CI's time is that of the pull request's run on `55fac7c` (2026-12-30); the run
+before it took 6 min 17 s. Its longest job is the first quarter of the browser tests, and most of
+that is the colour test, which waits at every step of every tour until the camera stands still.
+With less motion it would be quicker, but then the moving dots would go unchecked.
 
 The full export of the dashboard's data takes 129 s, against 357 s.
 
@@ -92,7 +94,7 @@ set are the same picture. `measures.csv` now holds the new rows.
 
 `scripts/check.sh`, every step green on the final tree: 871 tests under AddressSanitizer with GCC
 and with Clang, 38 under ThreadSanitizer (a new step), 891 under Valgrind, clang-tidy, the four
-validators, the data check, the engine check, 250 unit tests of the page and 72 browser tests.
+validators, the data check, the engine check, 251 unit tests of the page and 73 browser tests.
 
 **Planted bugs.** Every unit's tests were tried against bugs put in on purpose and never
 committed. Of the page's twelve for the browser tests, ten were caught at first. One got past
@@ -102,6 +104,10 @@ other changed nothing the page does, and a better version of it was caught.
 **Found by looking, not by tests.** Trying places the tests do not use showed close-up views
 upside down south of the equator, a page that jumped when a message had no path, and a place box
 that added a new name to the old one. Each has a test now.
+
+**Found by CI, whose machines draw faster.** A quick drag of the globe that ended where it began
+counted as a click, and a second choice made while the engine was still downloading left an error
+nobody caught. Each has a test now that does not depend on the machine's speed.
 
 ## Limits
 
